@@ -831,10 +831,23 @@ async function main() {
     for (const ln of doc.lines) assert.ok(!/\n/.test(ln));
   });
 
+  test('announcement: selectAllAnnouncementEntries 返回全部系统公告与全部普通公告', () => {
+    const tree = [
+      { path: '系统公告/2026-12-01-a.md', type: 'blob', sha: 's1' },
+      { path: '普通公告/2026-12-01-old.md', type: 'blob', sha: 'n1' },
+      { path: '普通公告/2026-12-09-new.md', type: 'blob', sha: 'n2' }
+    ];
+    const all = ann.selectAllAnnouncementEntries(tree);
+    assert.strictEqual(all.length, 3);
+    assert.strictEqual(all[0].path, '系统公告/2026-12-01-a.md');
+    assert.strictEqual(all[1].path, '普通公告/2026-12-09-new.md');
+    assert.strictEqual(all[2].path, '普通公告/2026-12-01-old.md');
+  });
+
   test('首页：在线公告弹窗接入与整页替换一致', () => {
     const v = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
-    assert.ok(/v-else-if="ann\.visible && annCurrent"/.test(v));
-    assert.ok(/onAnnDismiss/.test(v) && /onAnnClose/.test(v));
+    assert.ok(/v-else-if="ann\.visible && \(ann\.viewMode === 'list' \|\| annCurrent\)"/.test(v));
+    assert.ok(/onAnnDismiss/.test(v) && /onAnnClose/.test(v) && /onOpenAnnList/.test(v) && /onSelectAnnItem/.test(v));
     assert.ok(/this\.autoCheckAnnouncement\(\)/.test(v));
   });
 

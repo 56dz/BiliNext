@@ -2471,6 +2471,52 @@
   text-overflow: ellipsis;
 }
 
+/* 公告列表行（复用 .upd-card / .upd-scroll 容器） */
+.ann-row {
+  width: 45vw;
+  flex-direction: column;
+  padding-left: 1.25vw;
+  padding-right: 1.25vw;
+  padding-top: 3.0075vh;
+  padding-bottom: 3.0075vh;
+  margin-bottom: 2.2556vh;
+  border-radius: 1.0417vw;
+  background-color: @ctrl-background;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+}
+
+.ann-row-top {
+  width: 42.5vw;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ann-row-title {
+  width: 34vw;
+  font-size: 1.3542vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.ann-row-badge {
+  font-size: 1.1458vw;
+  lines: 1;
+}
+
+.ann-row-sub {
+  width: 42.5vw;
+  margin-top: 1.1278vh;
+  font-size: 1.0417vw;
+  color: @text-color-dim;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
 /* 正常视图的包裹层（模板里与 .upd 互斥的那个 v-else）。
  * 它必须重新声明 row + 960x266：.page 的直接子节点从 10 个变成了 2 个
  * （.upd | .page-body），包裹层如果不撑满宽高并把方向设回 row，

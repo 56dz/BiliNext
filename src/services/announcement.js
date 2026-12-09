@@ -116,13 +116,12 @@ export function dismissAnnouncement(rawState, id) {
 }
 
 /**
- * 从 Git tree 条目里筛选出需要展示的公告列表：
- * - 「系统公告/」下全部 .md（按文件名降序）
- * - 「普通公告/」下最新一条 .md（按文件名降序取第一条）
+ * 从 Git tree 条目里提取公告条目；includeAllNormal 为 false 时仅取最新一条普通公告。
  * @param {Array} treeList
+ * @param {boolean} [includeAllNormal]
  * @returns {Array<{id:string, kind:string, kindLabel:string, path:string, fileName:string, sha:string}>}
  */
-export function selectAnnouncementEntries(treeList) {
+function collectAnnouncementEntries(treeList, includeAllNormal) {
   const list = Array.isArray(treeList) ? treeList : [];
   const sysPrefix = ANN_SYSTEM_DIR + '/';
   const normPrefix = ANN_NORMAL_DIR + '/';
@@ -156,9 +155,28 @@ export function selectAnnouncementEntries(treeList) {
   sys.sort(byNameDesc);
   norm.sort(byNameDesc);
 
+  if (includeAllNormal) return sys.concat(norm);
   const out = sys.slice();
   if (norm.length > 0) out.push(norm[0]);
   return out;
+}
+
+/**
+ * 启动弹窗筛选：
+ * - 「系统公告/」下全部 .md（按文件名降序）
+ * - 「普通公告/」下最新一条 .md（按文件名降序取第一条）
+ * @param {Array} treeList
+ */
+export function selectAnnouncementEntries(treeList) {
+  return collectAnnouncementEntries(treeList, false);
+}
+
+/**
+ * 「设置 → 公告列表」筛选：返回全部系统公告 + 全部普通公告。
+ * @param {Array} treeList
+ */
+export function selectAllAnnouncementEntries(treeList) {
+  return collectAnnouncementEntries(treeList, true);
 }
 
 /**
@@ -215,6 +233,53 @@ export function parseAnnouncementMarkdown(mdText, fallbackFileName) {
   };
 }
 
+async function fetchEntries(entries, headers) {
+  const items = [];
+  for (let i = 0; i < entries.length; i++) {
+    const ent = entries[i];
+    try {
+      const br = await httpGet(ANN_BLOB_API_PREFIX + ent.sha, { timeout: 10000, headers: headers });
+      const bcode = br && typeof br.statusCode === 'number' ? br.statusCode : 0;
+      if ((bcode && bcode !== 200) || !br || !br.body) continue;
+      const bjson = typeof br.body === 'string' ? JSON.parse(br.body) : br.body;
+      const content = bjson && typeof bjson.content === 'string' ? bjson.content : '';
+      const md = bjson && bjson.encoding === 'base64' ? decodeBase64Utf8(content) : content;
+      const doc = parseAnnouncementMarkdown(md, ent.fileName);
+      items.push({
+        id: ent.id,
+        kind: ent.kind,
+        kindLabel: ent.kindLabel,
+        path: ent.path,
+        fileName: ent.fileName,
+        title: doc.title,
+        lines: doc.lines
+      });
+    } catch (e2) {
+      logWarn('[bili] ann blob fail ' + ent.path + ': ' + ((e2 && e2.message) || e2));
+    }
+  }
+  return items;
+}
+
+async function fetchTreeAndResolve(selectFn) {
+  const headers = { 'User-Agent': 'BiliNext-Announcement', Accept: 'application/json' };
+  const r = await httpGet(ANN_TREE_API, { timeout: 10000, headers: headers });
+  const code = r && typeof r.statusCode === 'number' ? r.statusCode : 0;
+  if ((code && code !== 200) || !r || !r.body) {
+    return { ok: false, items: [], message: 'HTTP ' + (code || 0) };
+  }
+  let parsed = null;
+  try {
+    parsed = typeof r.body === 'string' ? JSON.parse(r.body) : r.body;
+  } catch (e) {
+    return { ok: false, items: [], message: 'tree JSON parse failed' };
+  }
+  const picked = selectFn(parsed && parsed.tree);
+  if (!picked.length) return { ok: true, items: [] };
+  const items = await fetchEntries(picked, headers);
+  return { ok: true, items: items };
+}
+
 /**
  * 拉取全部未读系统公告与最新一条未读普通公告（永不 reject）。
  * @param {*} rawState
@@ -222,49 +287,21 @@ export function parseAnnouncementMarkdown(mdText, fallbackFileName) {
  */
 export async function fetchAnnouncements(rawState) {
   try {
-    const headers = { 'User-Agent': 'BiliNext-Announcement', Accept: 'application/json' };
-    const r = await httpGet(ANN_TREE_API, { timeout: 10000, headers: headers });
-    const code = r && typeof r.statusCode === 'number' ? r.statusCode : 0;
-    if ((code && code !== 200) || !r || !r.body) {
-      return { ok: false, items: [], message: 'HTTP ' + (code || 0) };
-    }
-    let parsed = null;
-    try {
-      parsed = typeof r.body === 'string' ? JSON.parse(r.body) : r.body;
-    } catch (e) {
-      return { ok: false, items: [], message: 'tree JSON parse failed' };
-    }
-    const entries = selectAnnouncementEntries(parsed && parsed.tree);
-    const unread = filterUnreadAnnouncements(entries, rawState);
-    if (!unread.length) {
-      return { ok: true, items: [] };
-    }
+    return await fetchTreeAndResolve((tree) =>
+      filterUnreadAnnouncements(selectAnnouncementEntries(tree), rawState)
+    );
+  } catch (e) {
+    return { ok: false, items: [], message: (e && e.message) || String(e) };
+  }
+}
 
-    const items = [];
-    for (let i = 0; i < unread.length; i++) {
-      const ent = unread[i];
-      try {
-        const br = await httpGet(ANN_BLOB_API_PREFIX + ent.sha, { timeout: 10000, headers: headers });
-        const bcode = br && typeof br.statusCode === 'number' ? br.statusCode : 0;
-        if ((bcode && bcode !== 200) || !br || !br.body) continue;
-        const bjson = typeof br.body === 'string' ? JSON.parse(br.body) : br.body;
-        const content = bjson && typeof bjson.content === 'string' ? bjson.content : '';
-        const md = bjson && bjson.encoding === 'base64' ? decodeBase64Utf8(content) : content;
-        const doc = parseAnnouncementMarkdown(md, ent.fileName);
-        items.push({
-          id: ent.id,
-          kind: ent.kind,
-          kindLabel: ent.kindLabel,
-          path: ent.path,
-          fileName: ent.fileName,
-          title: doc.title,
-          lines: doc.lines
-        });
-      } catch (e2) {
-        logWarn('[bili] ann blob fail ' + ent.path + ': ' + ((e2 && e2.message) || e2));
-      }
-    }
-    return { ok: true, items: items };
+/**
+ * 拉取全部系统公告与普通公告（供「设置 → 关于与更新 → 公告列表」展示，永不 reject）。
+ * @returns {Promise<{ok:boolean, items:Array, message?:string}>}
+ */
+export async function fetchAllAnnouncements() {
+  try {
+    return await fetchTreeAndResolve((tree) => selectAllAnnouncementEntries(tree));
   } catch (e) {
     return { ok: false, items: [], message: (e && e.message) || String(e) };
   }

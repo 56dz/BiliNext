@@ -73,41 +73,85 @@
       </div>
       </div>
     </div>
-    <!-- 在线公告弹窗（GitCode dz56dz/BiliNext-Announcement：分页展示全部系统公告 + 最新普通公告） -->
-    <div v-else-if="ann.visible && annCurrent" class="upd">
+    <!-- 在线公告弹窗（支持列表浏览全部公告 + 分页详情展示） -->
+    <div v-else-if="ann.visible && (ann.viewMode === 'list' || annCurrent)" class="upd">
       <div class="upd-card">
-      <div class="upd-left">
-        <div class="upd-head">
-          <text class="upd-title">{{ annCurrent.title }}</text>
-          <text class="upd-ver" :style="themeStyles.accentText">{{ annCurrent.kindLabel }}</text>
-          <text v-if="ann.items.length > 1" class="upd-size">{{ (ann.index + 1) + ' / ' + ann.items.length }}</text>
+      <!-- 全部公告列表视图 -->
+      <template v-if="ann.viewMode === 'list'">
+        <div class="upd-left">
+          <div class="upd-head">
+            <text class="upd-title">全部公告</text>
+            <text v-if="!ann.loading && !ann.error" class="upd-ver" :style="themeStyles.accentText">{{ ann.items.length }} 条</text>
+          </div>
+          <text class="upd-sub">{{ ann.loading ? '正在从 GitCode 拉取全部公告…' : (ann.error || '点击任意公告查看详细内容') }}</text>
+          <scroller class="upd-scroll">
+            <text v-if="ann.loading" class="upd-line">正在加载公告列表…</text>
+            <text v-else-if="ann.error" class="upd-line">{{ ann.error }}</text>
+            <text v-else-if="!ann.items.length" class="upd-line">暂无公告</text>
+            <template v-else>
+              <div
+                v-for="(it, idx) in ann.items"
+                :key="'ar_' + it.id"
+                class="ann-row"
+                @click="onSelectAnnItem(idx)"
+              >
+                <div class="ann-row-top">
+                  <text class="ann-row-title">{{ it.title }}</text>
+                  <text class="ann-row-badge" :style="themeStyles.accentText">{{ it.kindLabel }}</text>
+                </div>
+                <text class="ann-row-sub">{{ it.fileName }}</text>
+              </div>
+            </template>
+          </scroller>
         </div>
-        <text class="upd-sub">{{ annCurrent.kind === 'system' ? '系统公告 · 重要通知' : '普通公告 · 最新通知' }}</text>
-        <scroller class="upd-scroll">
-          <template v-for="(ln, i) in annCurrent.lines">
-            <text v-if="ln" :key="'al' + annCurrent.id + '_' + i" class="upd-line">{{ ln }}</text>
-            <div v-else :key="'ag' + annCurrent.id + '_' + i" class="upd-gap"></div>
+        <div class="upd-right">
+          <div class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onOpenAnnList">
+            <text class="upd-btn-t-main">{{ ann.loading ? '刷新中…' : '刷新列表' }}</text>
+          </div>
+          <div class="upd-btn" @click="onAnnClose">
+            <text class="upd-btn-t">关闭</text>
+          </div>
+          <text class="upd-tip">包含全部系统公告与普通公告（来源：dz56dz/BiliNext-Announcement）</text>
+        </div>
+      </template>
+      <!-- 公告详情视图 -->
+      <template v-else>
+        <div class="upd-left">
+          <div class="upd-head">
+            <text class="upd-title">{{ annCurrent.title }}</text>
+            <text class="upd-ver" :style="themeStyles.accentText">{{ annCurrent.kindLabel }}</text>
+            <text v-if="ann.items.length > 1" class="upd-size">{{ (ann.index + 1) + ' / ' + ann.items.length }}</text>
+          </div>
+          <text class="upd-sub">{{ annCurrent.kind === 'system' ? '系统公告 · 重要通知' : '普通公告 · ' + annCurrent.fileName }}</text>
+          <scroller class="upd-scroll">
+            <template v-for="(ln, i) in annCurrent.lines">
+              <text v-if="ln" :key="'al' + annCurrent.id + '_' + i" class="upd-line">{{ ln }}</text>
+              <div v-else :key="'ag' + annCurrent.id + '_' + i" class="upd-gap"></div>
+            </template>
+            <text v-if="!annCurrent.lines.length" class="upd-line">（暂无公告正文）</text>
+          </scroller>
+        </div>
+        <div class="upd-right">
+          <template v-if="ann.items.length > 1">
+            <div class="upd-btn" @click="onAnnPrev">
+              <text class="upd-btn-t">{{ ann.index > 0 ? '上一页' : '已是第一页' }}</text>
+            </div>
+            <div class="upd-btn" @click="onAnnNext">
+              <text class="upd-btn-t">{{ ann.index < ann.items.length - 1 ? '下一页' : '已是最后一页' }}</text>
+            </div>
           </template>
-          <text v-if="!annCurrent.lines.length" class="upd-line">（暂无公告正文）</text>
-        </scroller>
-      </div>
-      <div class="upd-right">
-        <template v-if="ann.items.length > 1">
-          <div class="upd-btn" @click="onAnnPrev">
-            <text class="upd-btn-t">{{ ann.index > 0 ? '上一页' : '已是第一页' }}</text>
+          <div v-if="ann.fromList" class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onBackAnnList">
+            <text class="upd-btn-t-main">返回公告列表</text>
           </div>
-          <div class="upd-btn" @click="onAnnNext">
-            <text class="upd-btn-t">{{ ann.index < ann.items.length - 1 ? '下一页' : '已是最后一页' }}</text>
+          <div v-else class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onAnnDismiss">
+            <text class="upd-btn-t-main">不再提示</text>
           </div>
-        </template>
-        <div class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onAnnDismiss">
-          <text class="upd-btn-t-main">不再提示</text>
+          <div class="upd-btn" @click="onAnnClose">
+            <text class="upd-btn-t">关闭</text>
+          </div>
+          <text class="upd-tip">{{ ann.fromList ? '返回列表可继续查看其它历史公告' : '点击「不再提示」后不再展示本条公告，出现新公告时将再次提醒' }}</text>
         </div>
-        <div class="upd-btn" @click="onAnnClose">
-          <text class="upd-btn-t">关闭</text>
-        </div>
-        <text class="upd-tip">点击「不再提示」后不再展示本条公告，出现新公告时将再次提醒</text>
-      </div>
+      </template>
       </div>
     </div>
     <!-- 正常视图整体包一层：让「整页替换」只改这一处 v-else，
@@ -769,6 +813,13 @@
                 <text class="nx-set-sub" :style="themeStyles.textDim">RK3562 aarch64 · Falcon QuickJS · MPP 硬解</text>
               </div>
               <text class="mine-value" :style="themeStyles.accentText">检查更新 ›</text>
+            </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenAnnList">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">公告列表</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">查看全部系统公告与普通公告</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">查看 ›</text>
             </div>
             <div class="nx-set-card-row" :style="themeStyles.card" @click="onRefreshProfile">
               <div>
@@ -1483,6 +1534,7 @@ import {
 } from '../../services/updater.js';
 import {
   fetchAnnouncements,
+  fetchAllAnnouncements,
   normalizeAnnouncementState,
   dismissAnnouncement
 } from '../../services/announcement.js';
@@ -2137,6 +2189,10 @@ export default {
       /* 在线公告弹窗状态（GitCode 公告仓库，分页展示全部系统公告 + 最新普通公告） */
       ann: {
         visible: false,
+        viewMode: 'detail',
+        fromList: false,
+        loading: false,
+        error: '',
         index: 0,
         items: []
       },
@@ -9057,11 +9113,62 @@ export default {
         const st = normalizeAnnouncementState(await getJson(KEYS.announcement, null));
         const r = await fetchAnnouncements(st);
         if (!r || !r.ok || !Array.isArray(r.items) || !r.items.length) return;
-        this.ann = { visible: true, index: 0, items: r.items };
+        this.ann = {
+          visible: true,
+          viewMode: 'detail',
+          fromList: false,
+          loading: false,
+          error: '',
+          index: 0,
+          items: r.items
+        };
         logWarn('[bili] ann loaded count=' + r.items.length);
       } catch (e) {
         logWarn('[bili] ann check error: ' + ((e && e.message) || e));
       }
+    },
+
+    async onOpenAnnList() {
+      if (this.ann.loading) return;
+      this.ann = {
+        visible: true,
+        viewMode: 'list',
+        fromList: true,
+        loading: true,
+        error: '',
+        index: 0,
+        items: []
+      };
+      const r = await fetchAllAnnouncements();
+      if (!r || !r.ok) {
+        this.ann = Object.assign({}, this.ann, {
+          loading: false,
+          error: '拉取公告失败：' + ((r && r.message) || '网络错误')
+        });
+        return;
+      }
+      this.ann = Object.assign({}, this.ann, {
+        loading: false,
+        error: '',
+        items: Array.isArray(r.items) ? r.items : []
+      });
+    },
+
+    onSelectAnnItem(idx) {
+      const i = Number(idx);
+      if (isNaN(i) || i < 0 || i >= this.ann.items.length) return;
+      this.ann = Object.assign({}, this.ann, {
+        viewMode: 'detail',
+        fromList: true,
+        index: i
+      });
+    },
+
+    onBackAnnList() {
+      this.ann = Object.assign({}, this.ann, {
+        viewMode: 'list',
+        fromList: true
+      });
     },
 
     onAnnPrev() {
@@ -9089,10 +9196,10 @@ export default {
       } catch (e) {}
       const rest = this.ann.items.filter((it) => it && it.id !== cur.id);
       if (!rest.length) {
-        this.ann = { visible: false, index: 0, items: [] };
+        this.ann = Object.assign({}, this.ann, { visible: false, index: 0, items: [] });
       } else {
         const nextIdx = this.ann.index >= rest.length ? rest.length - 1 : this.ann.index;
-        this.ann = { visible: true, index: nextIdx, items: rest };
+        this.ann = Object.assign({}, this.ann, { visible: true, viewMode: 'detail', fromList: false, index: nextIdx, items: rest });
       }
       logWarn('[bili] ann dismissed ' + cur.id);
     },
