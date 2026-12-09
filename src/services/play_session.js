@@ -269,6 +269,7 @@ export async function resolveLiveUrl(ctx, item) {
     durationMs: 0, /* 时长未知：不判播完、seek 不设上界 */
     title: (item && item.title) || '',
     upMid: Number(r.uid) || Number(item && item.upMid) || 0,
+    upFace: (item && typeof item.upFace === 'string' && item.upFace) || '',
     /* 用服务端上报的真实分辨率（实测 1280×720）而不是写死的输出尺寸：
      * 硬解路径下 kmssink 的 render-rectangle 做硬件缩放，信箱比例必须按源算。 */
     width: r.width || 1280,

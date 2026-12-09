@@ -7558,6 +7558,154 @@ async function main() {
     assert.ok(backBody.includes("this.tab = 'rcmd'"), 'onBackArticle 应兜底回到 rcmd');
   });
 
+  test('页面接线与布局: 图文搜索2列杂志卡片 + nx-rail左栏 + 居中阅读纸张卡 + 274px评论侧栏', () => {
+    const lay = require('../src/services/layout.js');
+    const L960 = lay.buildLayout(960, 266);
+    assert.strictEqual(L960.gridNext.artCard, 429, '960宽下图文2列卡片宽应为429px');
+    assert.strictEqual(L960.article.stageFullW, 892, '收起评论时图文画布占满960-68=892px');
+    assert.strictEqual(L960.article.commentW, 274, '展开评论时右侧栏应为274px');
+    assert.strictEqual(L960.article.stageSideW + L960.article.commentW + L960.navNext, 960, '左栏+正文+评论侧栏严格等于视口宽');
+
+    const fs = require('fs');
+    const path = require('path');
+    const vue = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const less = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles', 'base.less'), 'utf8');
+
+    // 1. 图文搜索 2 列杂志卡片与空态引导卡
+    assert.ok(vue.includes('class="nx-art-card" :style="s2(L.artCardNext, themeStyles.card)"'), '图文卡须绑定 artCardNext 与 themeStyles.card');
+    assert.ok(vue.includes('class="nx-art-cover"'), '图文卡须支持左侧封面');
+    assert.ok(vue.includes('class="nx-art-summary"'), '图文卡须支持摘要');
+    assert.ok(vue.includes('class="nx-art-empty"'), '未输入关键词切到图文应有空态引导卡');
+    assert.ok(vue.includes("if (this.tab === 'rcmd' && this.searchType === 'article') return 6;"), '图文双列每次应加载3行(6条)');
+    assert.ok(vue.includes('@scroll="onHomeScroll"') && vue.includes('@scroll="onHotScroll"'), '推荐与热门列表须记录滚动位置');
+    assert.ok(vue.includes('restoreBrowseScroll()') && vue.includes('restoreScrollFor('), '退出播放/图文/主页时须恢复列表滚动位置');
+
+    // 2. 图文左栏 nx-rail（取代老版 .ibar）
+    assert.ok(vue.includes('v-else-if="mode === \'article\'" class="nx-rail" :style="s2(L.navNext, themeStyles.rail)"'), '图文左栏须统一为 nx-rail');
+    assert.ok(!vue.includes('v-else-if="mode === \'article\'" class="ibar"'), '图文左栏不得再使用老版 .ibar');
+    assert.ok(vue.includes('class="nx-rail-badge" :style="themeStyles.accentBox"'), '图文左栏底部须保留专栏主题色胶囊');
+
+    // 3. 居中阅读纸张卡 + themeStyles 全量绑定
+    assert.ok(vue.includes('v-if="mode === \'article\'" class="astage" :style="s2(articleStageStyle, themeStyles.page)"'), 'astage 须在评论展开时保留并绑定 themeStyles.page');
+    assert.ok(vue.includes('class="art-paper" :style="s2(articlePaperStyle, themeStyles.card)"'), '正文须包裹在绑定 themeStyles.card 的 art-paper 内');
+    assert.ok(vue.includes('class="art-title" :style="themeStyles.text"'), 'art-title 须绑定 themeStyles.text');
+    assert.ok(vue.includes('class="art-p" :style="themeStyles.text"'), 'art-p 须绑定 themeStyles.text');
+
+    // 4. 右侧 274px 评论侧栏与视频评论区统一（pright-body + pinput + playText/playPill/playCommentRow）
+    assert.ok(vue.includes('v-if="mode === \'article\' && commentsOpen" class="comments-col" :style="s2(L.articleComments, articleCommentsRailStyle)"'), '评论侧栏须使用 L.articleComments 与主题侧栏样式');
+    assert.ok(vue.includes('class="pright-body" :style="L.rightBody"'), '图文评论侧栏须复用视频评论区 pright-body');
+    assert.ok(vue.includes('class="pinput" :style="s2(L.rightInput, themeStyles.playPanel)"'), '图文评论侧栏底部须复用视频评论区输入框');
+    assert.ok(less.includes('.nx-art-list') && less.includes('flex-wrap: wrap;'), 'base.less 中 .nx-art-list 须为 wrap 横向网格');
+    assert.ok(less.includes('.art-paper') && less.includes('line-height: 2.2396vw;'), 'base.less 中 .art-p 行高须调至约 1.65 倍');
+    assert.ok(vue.includes('const cachedMid = Math.floor(Number(sess.login.DedeUserID || sess.login.mid) || 0);'), '启动恢复登录态时须先填充 DedeUserID 避免首点我的页 mid=0');
+    assert.ok(vue.includes('return this.s2(this.L.mineCardNext, this.themeStyles.pill);'), 'mineCardStyle 必须通过 this.s2 调用，不能裸调 s2 引发 ReferenceError 导致首次进入我的页卡在加载');
+  });
+
+  test('net/space: utf8Decode 分块解码大文本 + 动态列表优先走异步 httpGet 不阻塞主线程', async () => {
+    const netMod = await import('../src/services/net.js');
+    const spaceMod = await import('../src/services/bili/space.js');
+    const sample = 'Hello 世界 ' + '中A'.repeat(3000) + ' \uD83D\uDE80';
+    const buf = Buffer.from(sample, 'utf8');
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    assert.strictEqual(netMod.utf8Decode(ab), sample, 'utf8Decode 分块解码须与 UTF-8 原文完全一致');
+
+    const calls = [];
+    const fakeClient = {
+      getHeaders: () => ({ Cookie: 'SESSDATA=1' }),
+      request: async (url, query, ro) => {
+        calls.push({ url, query, hasCustomGet: !!(ro && ro.get) });
+        return { ok: true, data: { items: [], offset: '', has_more: false } };
+      }
+    };
+    const r = await spaceMod.fetchAllDynamics(fakeClient);
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].hasCustomGet, false, 'fetchAllDynamics 应优先走异步 jsapi.http 而非阻塞 native getBinary');
+  });
+
+  test('live: 移除直播时系统播放按钮 + 直播间主播头像透传与补拉', async () => {
+    const it = normalizeSearchLive({
+      roomid: 12345,
+      title: '直播测试',
+      cover: 'http://i0.hdslb.com/bfs/live/a.jpg',
+      uface: 'http://i0.hdslb.com/bfs/face/u.jpg',
+      uname: '主播A',
+      uid: 7788
+    });
+    assert.ok(it && it.upFace.indexOf('/bfs/face/u.jpg') >= 0, 'normalizeSearchLive 须提取并归一主播头像 uface');
+
+    const fs = require('fs');
+    const path = require('path');
+    const vue = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const ps = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'play_session.js'), 'utf8');
+    assert.ok(vue.includes('v-if="!isLivePlay" class="psys-btn"'), '直播态须隐藏系统播放按钮');
+    assert.ok(vue.includes("if (item.kind !== 'live' && isSystemPlayer(this.videoSettings))"), '系统播放器模式开启时直播仍走内置直播播放器');
+    assert.ok(vue.includes('loadLiveAnchorFace('), '直播缺少头像时须异步补拉主播头像');
+    assert.ok(ps.includes("upFace: (item && typeof item.upFace === 'string' && item.upFace) || ''"), 'resolveLiveUrl 须透传 upFace');
+    assert.ok(vue.includes('v-if="isLivePlay && ui.side" class="pside-clear"'), '直播全屏时右栏须切换为 pside-clear');
+    assert.ok(vue.includes('v-if="isLivePlay" class="cb-live-spacer"'), '直播底部控制条须显示直播中占位并保留全屏键');
+    assert.ok(vue.includes('popupBarVisible() {\n      return this.holeVisible && this.ui.chrome === true;\n    }') || vue.includes('popupBarVisible() {\r\n      return this.holeVisible && this.ui.chrome === true;\r\n    }'), '直播态须允许单击画面弹出底部全屏控制条');
+  });
+
+  test('live_danmaku: getDanmuInfo WBI解析 + DANMU_MSG解析与UI接入', async () => {
+    const ldm = await import('../src/services/bili/live_danmaku.js');
+    const info = ldm.parseDanmuInfo({
+      ok: true,
+      data: {
+        token: 'tok123',
+        host_list: [{ host: 'live.example.com', port: 2243, wss_port: 2245, ws_port: 2244 }]
+      }
+    });
+    assert.strictEqual(info.ok, true);
+    assert.strictEqual(info.token, 'tok123');
+    assert.strictEqual(info.hostList[0].host, 'live.example.com');
+    assert.strictEqual(info.hostList[0].port, 2243);
+
+    const auth = JSON.parse(ldm.buildLiveAuthJson({ uid: 100, roomid: 7734200, token: 'tok123' }));
+    assert.strictEqual(auth.protover, 2);
+    assert.strictEqual(auth.roomid, 7734200);
+    assert.strictEqual(auth.key, 'tok123');
+
+    const dm = ldm.parseLiveDanmuPacket(JSON.stringify({
+      cmd: 'DANMU_MSG',
+      info: [[0, 1, 25, 6737151, 0, '9988'], '前方高能', [123, '观众A']]
+    }), 1500);
+    assert.ok(dm && dm.content === '前方高能');
+    assert.strictEqual(dm.color, 6737151);
+    assert.strictEqual(dm.progress, 1500);
+    const dmDef = ldm.parseLiveDanmuPacket(JSON.stringify({
+      cmd: 'DANMU_MSG',
+      info: [[0, 1, 25, 0, 0, '9989'], '默认白色', [124, '观众B']]
+    }), 1500);
+    assert.strictEqual(dmDef.color, 16777215, '默认颜色 0 须回退为白色 16777215');
+    const dmMod = await import('../src/services/bili/danmaku.js');
+    const lay = dmMod.layoutUiDanmaku([dm, dmDef], 1600, { dmMode: 'quarter', fontPx: 16, width: 473, height: 266 }, dmMod.createDmLaneState());
+    assert.ok(lay.lanes.length > 0 && lay.lanes[0].items[0].style.color === '#66ccff', 'layoutUiDanmaku 须正确渲染直播弹幕颜色而非黑字');
+    assert.strictEqual(ldm.parseLiveDanmuPacket(JSON.stringify({ cmd: 'WATCHED_CHANGE', data: {} }), 1500), null);
+
+    const fs = require('fs');
+    const path = require('path');
+    const vue = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(!vue.includes('onSendLiveDm'), '已移除直播发送弹幕功能');
+    assert.ok(vue.includes('startLiveDm(myGen)'), '直播起播 initExtras 须启动直播弹幕');
+
+    let signedQ = '';
+    const fi = await ldm.fetchDanmuInfo({
+      fetchWbiKeys: async () => ({
+        ok: true,
+        imgKey: '7cd084941338484aae1ad9425b84077c',
+        subKey: '4932caff0ff746eab6f01bf08b70ac45'
+      }),
+      getHeaders: () => ({ Cookie: 'buvid3=abc' }),
+      request: async (url, q) => {
+        signedQ = q;
+        return { ok: true, data: { token: 't1', host_list: [{ host: 'h1', port: 2243 }] } };
+      }
+    }, 7734200);
+    assert.strictEqual(fi.ok, true);
+    assert.ok(signedQ.includes('w_rid=') && signedQ.includes('wts='), 'fetchDanmuInfo 须由 imgKey/subKey 派生 mixinKey 并生成 w_rid');
+  });
+
 }
 
 main().then(

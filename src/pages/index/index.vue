@@ -120,7 +120,7 @@
           <div class="pback" :style="s2(L.pback, themeStyles.playPill)" @click="onIbarBack">
             <image class="pback-icon" :src="ic.back" :width="24" :height="24"></image>
           </div>
-          <div class="psys-btn" :style="themeStyles.playPill" @click="onOpenInSystemPlayer">
+          <div v-if="!isLivePlay" class="psys-btn" :style="themeStyles.playPill" @click="onOpenInSystemPlayer">
             <text class="psys-btn-t" :style="themeStyles.playText" @click="onOpenInSystemPlayer">系统播放</text>
           </div>
         </div>
@@ -189,6 +189,18 @@
           <text :class="act.fav ? 'pbtn-count-on' : 'pbtn-count'" :style="act.fav ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(act.favCount) }}</text>
         </div>
       </div>
+      <div v-if="isLivePlay" class="pleft-live-spacer"></div>
+      <div v-if="isLivePlay" class="pleft-ctrl pleft-ctrl-live" :style="s2(L.playCtrl, themeStyles.playPanel)">
+        <div :class="play.state === 'paused' ? 'pctrl-btn pctrl-play pctrl-on' : 'pctrl-btn pctrl-play'" :style="themeStyles.accentBg" @click="onTogglePlay">
+          <image class="pctrl-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="16" :height="16"></image>
+        </div>
+        <div class="pctrl-btn" :style="dm.mode !== 'off' ? themeStyles.accentBox : themeStyles.playPill" @click="onDmToggle">
+          <text :class="dm.mode === 'off' ? 'pctrl-t' : 'pctrl-t pctrl-t-on'" :style="dm.mode !== 'off' ? themeStyles.accentText : themeStyles.playText">{{ dmBtnText }}</text>
+        </div>
+        <div class="pctrl-btn" :style="themeStyles.playPill" @click="onToggleFullscreen">
+          <text class="pctrl-t" :style="themeStyles.playText">全屏</text>
+        </div>
+      </div>
       </template>
     </div>
 
@@ -196,16 +208,26 @@
          注意这里必须写 v-else-if="mode === 'article'"，**不能写 v-else**：
          上面的兄弟节点条件是 v-if="mode === 'play'"，v-else 会接住所有非 play 的
          情况（包括 mode === 'browse'），于是首页也会渲染出返回箭头和评论图标。 -->
-    <div v-else-if="mode === 'article'" class="ibar" :style="L.iconBar">
-      <div class="ibtn" @click="onIbarBack">
-        <image class="ibtn-icon" :src="ic.back" :width="26" :height="26"></image>
+    <div v-else-if="mode === 'article'" class="nx-rail" :style="s2(L.navNext, themeStyles.rail)">
+      <image class="nx-rail-logo" :src="ic.logo" :width="28" :height="28"></image>
+      <div class="nx-rail-tabs">
+        <div class="nx-tab" :style="themeStyles.pill" @click="onIbarBack">
+          <div class="nx-tab-ico-row">
+            <image class="nx-tab-ico" :src="ic.back" :width="15" :height="15"></image>
+          </div>
+          <text class="nx-tab-label" :style="themeStyles.text">返回</text>
+        </div>
+        <div class="nx-tab" :style="commentsOpen ? themeStyles.tabActive : themeStyles.pill" @click="toggleArticleComments">
+          <div class="nx-tab-ico-row">
+            <image class="nx-tab-ico" :src="commentsOpen ? ic.commentOn : ic.comment" :width="15" :height="15"></image>
+          </div>
+          <text class="nx-tab-label" :style="commentsOpen ? s2(themeStyles.accentText, { fontWeight: '600' }) : themeStyles.textDim">评论</text>
+          <text v-if="replyCount" class="nx-tab-sub" :style="commentsOpen ? themeStyles.accentText : themeStyles.textMuted">{{ replyCount }}</text>
+        </div>
       </div>
-      <div class="ibtn" @click="toggleArticleComments">
-        <image class="ibtn-icon" :src="commentsOpen ? ic.commentOn : ic.comment" :width="28" :height="28"></image>
+      <div class="nx-rail-badge" :style="themeStyles.accentBox">
+        <text class="nx-rail-badge-t" :style="themeStyles.accentText">专栏</text>
       </div>
-      <div class="info-spacer"></div>
-      <text class="ibar-time">{{ ibarTimeCur }}</text>
-      <text class="ibar-time-sub">{{ ibarTimeDur }}</text>
     </div>
 
     <!-- 作者主页左栏（与「我的」统一 Bento 风格） -->
@@ -249,15 +271,19 @@
           </div>
         </div>
 
-        <scroller ref="homeScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @loadmore="onHomeLoadMore" @scrolltolower="onHomeLoadMore">
-          <div v-if="searchType === 'article'" class="nx-art-list">
-            <div v-for="it in homeDisplayItems" :key="it.key || it.id" class="nx-art-card" :style="s2(L.wideNext, themeStyles.card)" @click="openArticle(it)">
+        <scroller ref="homeScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @scroll="onHomeScroll" @loadmore="onHomeLoadMore" @scrolltolower="onHomeLoadMore">
+          <div v-if="searchType === 'article'" class="nx-art-list" :style="L.wideNext">
+            <div v-for="it in homeDisplayItems" :key="it.key || it.id" class="nx-art-card" :style="s2(L.artCardNext, themeStyles.card)" @click="openArticle(it)">
+              <image v-if="it.cover" class="nx-art-cover" :src="it.cover" :width="108" :height="68" resize="cover"></image>
               <div class="nx-art-info">
                 <text class="nx-art-title" :style="themeStyles.text">{{ it.title }}</text>
-                <text class="nx-art-meta" :style="themeStyles.textDim">{{ it.up }}{{ it.view ? ' · 阅读 ' + formatCount(it.view) : '' }}{{ it.reply ? ' · 评论 ' + it.reply : '' }}</text>
-              </div>
-              <div class="nx-art-badge" :style="themeStyles.accentBox">
-                <text class="nx-art-badge-t" :style="themeStyles.accentText">图文</text>
+                <text v-if="it.summary" class="nx-art-summary" :style="themeStyles.textDim">{{ it.summary }}</text>
+                <div class="nx-art-foot">
+                  <text class="nx-art-meta" :style="themeStyles.textDim">{{ it.up }}{{ it.view ? ' · 阅读 ' + formatCount(it.view) : '' }}{{ it.reply ? ' · 评论 ' + it.reply : '' }}</text>
+                  <div class="nx-art-badge" :style="themeStyles.accentBox">
+                    <text class="nx-art-badge-t" :style="themeStyles.accentText">专栏</text>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -297,7 +323,11 @@
               </div>
             </div>
           </div>
-          <div v-if="!homeDisplayItems.length && !loading" class="empty" :style="L.wideNext">
+          <div v-if="!homeDisplayItems.length && !loading && searchType === 'article' && !keyword" class="nx-art-empty" :style="s2(L.wideNext, themeStyles.card)" @click="onOpenInput">
+            <text class="nx-art-empty-title" :style="themeStyles.text">搜索 B 站专栏与图文</text>
+            <text class="nx-art-empty-desc" :style="themeStyles.textDim">点击上方搜索框输入关键词，即可以杂志双列卡片浏览专栏文章</text>
+          </div>
+          <div v-else-if="!homeDisplayItems.length && !loading" class="empty" :style="L.wideNext">
             <text class="empty-text" :style="themeStyles.textDim">{{ statusText || (keyword ? '未找到相关内容' : (searchType === 'video' ? '暂无内容 · 点击刷新重试' : '点击顶部搜索栏输入关键词')) }}</text>
           </div>
         </scroller>
@@ -328,7 +358,7 @@
             <text class="nx-refresh-t" :style="themeStyles.accentText">{{ loading ? '刷新中' : '刷新' }}</text>
           </div>
         </div>
-        <scroller ref="hotScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @loadmore="onHotLoadMore" @scrolltolower="onHotLoadMore">
+        <scroller ref="hotScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @scroll="onHotScroll" @loadmore="onHotLoadMore" @scrolltolower="onHotLoadMore">
           <div class="nx-grid4" :style="L.gridNext">
             <div v-for="(it, idx) in hotDisplayItems" :key="it.bvid" class="nx-card4" :style="s2(L.cardNext, themeStyles.card)" @click="onPlayItem(it)">
               <image class="nx-thumb4" :src="it.cover" :width="L.numNext.card" :height="L.numNext.thumbH" :style="L.thumbNext"></image>
@@ -523,8 +553,8 @@
                 <text class="nx-set-title" :style="themeStyles.text">{{ mySpace.order === 'history' ? '云端观看历史' : (mySpace.order === 'dynamic' ? '关注动态' : (mySpace.order === 'stow' ? '最多收藏' : '个人投稿')) }}</text>
                 <text class="nx-msg-action" :style="themeStyles.accentText" @click="refreshMySpace">{{ mySpace.loading ? '加载中…' : '刷新' }}</text>
               </div>
-              <scroller ref="mySpaceScroller" class="nx-scroll" loadmoreoffset="60" @loadmore="onMySpaceLoadMore" @scrolltolower="onMySpaceLoadMore">
-                <div class="nx-grid4">
+              <scroller ref="mySpaceScroller" class="nx-scroll" loadmoreoffset="60" @scroll="onMySpaceScroll" @loadmore="onMySpaceLoadMore" @scrolltolower="onMySpaceLoadMore">
+                <div v-if="mySpace.items.length" class="nx-grid4">
                   <div v-for="(it, idx) in mySpace.items" :key="'my-' + idx" class="nx-card4" :style="mineCardStyle" @click="onPlayItem(it)">
                     <image class="nx-thumb4" :src="it.cover" :width="L.numNext.mineCard" :height="L.numNext.mineThumbH" :style="L.mineThumbNext"></image>
                     <div class="nx-card4-body" :style="L.mineCardNext">
@@ -807,8 +837,9 @@
             <div class="pob-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
               <image class="pob-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="18" :height="18" @click="onTogglePlay"></image>
             </div>
-            <text class="cb-time cb-time-lead" :style="themeStyles.accentText">{{ playCurText }}</text>
+            <text v-if="!isLivePlay" class="cb-time cb-time-lead" :style="themeStyles.accentText">{{ playCurText }}</text>
             <seekbar
+              v-if="!isLivePlay"
               class="cb-seek"
               :style="overlayTrackStyle"
               :min="0"
@@ -824,7 +855,10 @@
               @changing="onSeekChanging"
               @change="onSeekChange"
             ></seekbar>
-            <text class="cb-time">{{ playDurText }}</text>
+            <text v-if="!isLivePlay" class="cb-time">{{ playDurText }}</text>
+            <div v-if="isLivePlay" class="cb-live-spacer">
+              <text class="cb-live-tag">直播中</text>
+            </div>
             <div class="pob-fs" @click="onToggleFullscreen">
               <text class="pob-fs-t" @click="onToggleFullscreen">{{ ui.side ? '退出' : '全屏' }}</text>
             </div>
@@ -1141,123 +1175,119 @@
          一旦 .pright 不渲染，这 274px 就没有任何不透明元素兜底，会把上一屏的 fb 残留
          像素透出来（浏览态列表的封面、图文正文等），看起来像"右侧半屏花了"。
          所以直播态放一个同宽同高、同底色的空占位，几何与 .pright 完全一致。 -->
-    <div v-if="isLivePlay" class="pright-fill" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))"></div>
+    <div v-if="isLivePlay && ui.side" class="pside-clear" :style="L.playRight" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+    <div v-else-if="isLivePlay" class="pright-fill" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))"></div>
 
-    <!-- 图文详情：中列正文（896 宽，评论打开时被评论面板替换） -->
-    <div v-if="mode === 'article' && !commentsOpen" class="astage" :style="L.articleBody">
-      <scroller class="art-scroll" :style="L.articleBody">
-        <div v-if="article.state === 'loading'" class="art-loading" :style="L.articleBody">
-          <text class="play-idle-text">图文加载中…</text>
+    <!-- 图文详情：中列正文（雾灰画布 + 居中阅读纸张卡；评论打开时平滑收窄与右侧 274px 评论侧栏并排） -->
+    <div v-if="mode === 'article'" class="astage" :style="s2(articleStageStyle, themeStyles.page)">
+      <scroller class="art-scroll" :style="articleStageStyle">
+        <div v-if="article.state === 'loading'" class="art-loading" :style="articleStageStyle">
+          <text class="play-idle-text" :style="themeStyles.textDim">图文加载中…</text>
         </div>
-        <div v-else-if="article.state === 'error'" class="art-loading" :style="L.articleBody">
-          <text class="play-idle-text">{{ article.note || '图文加载失败 · 返回列表' }}</text>
+        <div v-else-if="article.state === 'error'" class="art-loading" :style="articleStageStyle">
+          <text class="play-idle-text" :style="themeStyles.textDim">{{ article.note || '图文加载失败 · 返回列表' }}</text>
         </div>
-        <template v-else>
-          <image
-            v-if="article.cover"
-            class="art-cover"
-            :src="article.cover"
-            :width="L.num.cover"
-            :height="article.coverDh || 160"
-            :style="{ width: L.cover.width, height: (article.coverDh || 160) + 'px' }"
-          ></image>
-          <text class="art-title">{{ article.title }}</text>
-          <text class="art-author">{{ article.author }}{{ article.read ? ' · 阅读 ' + formatCount(article.read) : '' }}{{ article.like ? ' · 点赞 ' + formatCount(article.like) : '' }}</text>
-          <template v-for="(b, bi) in article.blocks">
+        <div v-else class="art-paper-wrap" :style="articleStageWrapStyle">
+          <div class="art-paper" :style="s2(articlePaperStyle, themeStyles.card)">
             <image
-              v-if="b.t === 'img'"
-              :key="'ab' + bi"
-              class="art-img"
-              :src="b.src"
-              :width="b.dw || 880"
-              :height="b.dh || 240"
-              :style="{ width: articleImgW(b.dw), height: (b.dh || 240) + 'px' }"
+              v-if="article.cover"
+              class="art-cover"
+              :src="article.cover"
+              :width="articleInnerNum"
+              :height="articleCoverH"
+              :style="{ width: articleInnerNum + 'px', height: articleCoverH + 'px' }"
             ></image>
-            <text v-else :key="'ab' + bi" class="art-p">{{ b.text }}</text>
-          </template>
-          <text class="art-end">— 全文完 —</text>
-        </template>
+            <text class="art-title" :style="themeStyles.text">{{ article.title }}</text>
+            <text class="art-author" :style="themeStyles.textDim">{{ article.author }}{{ article.read ? ' · 阅读 ' + formatCount(article.read) : '' }}{{ article.like ? ' · 点赞 ' + formatCount(article.like) : '' }}</text>
+            <template v-for="(b, bi) in article.blocks">
+              <image
+                v-if="b.t === 'img'"
+                :key="'ab' + bi"
+                class="art-img"
+                :src="b.src"
+                :width="articleImgWNum(b.dw)"
+                :height="articleImgHNum(b.dw, b.dh)"
+                :style="{ width: articleImgW(b.dw), height: articleImgH(b.dw, b.dh) }"
+              ></image>
+              <text v-else :key="'ab' + bi" class="art-p" :style="themeStyles.text">{{ b.text }}</text>
+            </template>
+            <text class="art-end" :style="themeStyles.textDim">— 全文完 —</text>
+          </div>
+        </div>
       </scroller>
     </div>
 
-    <!-- 图文评论面板（896 宽，盖住正文区） -->
-    <div v-if="mode === 'article' && commentsOpen" class="comments-col" :style="L.articleBody">
-      <div class="comments-head">
-        <text class="comments-title">评论{{ replyCount ? ' · ' + replyCount : '' }}</text>
-        <div class="ctrl comments-close" @click="closeComments">
-          <text class="ctrl-text">{{ commentsBackLabel }}</text>
+    <!-- 图文评论侧栏（右侧 274px 可收起侧栏，与视频播放页评论区完全一致的样式与交互） -->
+    <div v-if="mode === 'article' && commentsOpen" class="comments-col" :style="s2(L.articleComments, articleCommentsRailStyle)">
+      <div class="pright-body" :style="L.rightBody">
+        <scroller class="side-scroll" :style="L.rightScroll">
+          <template v-if="replyDetail">
+            <div class="rv-back" :style="themeStyles.playPill" @click="closeReplyDetail">
+              <text class="rv-back-t" :style="s2(themeStyles.playText, { fontWeight: '600' })">‹ 返回</text>
+            </div>
+            <div class="rv-head" :style="L.rightInner" @click="openSpaceFromReply(replyDetail)">
+              <image v-if="replyDetail.avatar" class="rv-face" :src="replyDetail.avatar" :width="34" :height="34" @click="openSpaceFromReply(replyDetail)"></image>
+              <div class="rv-idcol" @click="openSpaceFromReply(replyDetail)">
+                <text class="rv-name" :style="themeStyles.playText" @click="openSpaceFromReply(replyDetail)">{{ replyDetail.name }}</text>
+                <text class="rv-time" :style="themeStyles.playTextDim">{{ replyTime(replyDetail) }}</text>
+              </div>
+            </div>
+            <text class="rv-msg" :style="s2(L.rightInner, themeStyles.playText)">{{ replyDetail.message }}</text>
+            <div class="rv-like" @click="toggleReplyLike(replyDetail)">
+              <image class="rv-like-icon" :src="replyDetail.liked ? ic.likeOn : ic.like" :width="15" :height="15"></image>
+              <text :class="replyDetail.liked ? 'rv-like-num-on' : 'rv-like-num'" :style="replyDetail.liked ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(replyDetail.likes) }}</text>
+            </div>
+            <text v-if="replyLikeTip" class="rv-like-tip" :style="themeStyles.playTextDim">{{ replyLikeTip }}</text>
+            <text v-if="replyOpen.loading && !replyOpen.items.length" class="reply-sub-status" :style="themeStyles.playTextDim">回复加载中…</text>
+            <div v-for="ch in replyOpen.items.slice(0, replyOpen.shown)" :key="'ad' + ch.rpid" class="reply-child" :style="themeStyles.playCommentRow">
+              <div class="reply-child-user" @click="openSpaceFromReply(ch)">
+                <text class="reply-name" :style="themeStyles.playTextDim" @click="openSpaceFromReply(ch)">{{ ch.name }}</text>
+              </div>
+              <text class="reply-msg" :style="themeStyles.playText">{{ ch.message }}</text>
+              <div class="rv-like-child" @click="toggleReplyLike(ch)">
+                <image class="rv-like-child-icon" :src="ch.liked ? ic.likeOn : ic.like" :width="13" :height="13"></image>
+                <text :class="ch.liked ? 'rv-like-child-num-on' : 'rv-like-child-num'" :style="ch.liked ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(ch.likes) }}</text>
+              </div>
+            </div>
+            <div v-if="!replyOpen.loading && (replyOpen.shown < replyOpen.items.length || !replyOpen.noMore)" class="reply-more" :style="themeStyles.playPill" @click="moreChildren">
+              <text class="reply-more-text" :style="themeStyles.accentText">更多回复</text>
+            </div>
+            <text v-if="!replyOpen.items.length && !replyOpen.loading" class="reply-sub-status" :style="themeStyles.playTextDim">暂无回复</text>
+          </template>
+          <template v-else>
+          <text v-if="replyStatus" class="reply-status" :style="themeStyles.playTextDim">{{ replyStatus }}</text>
+          <div v-for="rp in replies" :key="'rp' + rp.rpid" class="reply-block reply-block-n" :style="s2(L.rightInner, themeStyles.playCommentRow)">
+            <div class="reply-item">
+              <div class="reply-head" :style="L.replyHead">
+                <div class="reply-user" :style="L.replyUser" @click="openSpaceFromReply(rp)">
+                  <image v-if="rp.avatar" class="reply-face" :src="rp.avatar" :width="22" :height="22" @click="openSpaceFromReply(rp)"></image>
+                  <text class="reply-name" :style="s2(L.replyName, themeStyles.playTextDim)" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
+                </div>
+                <div class="reply-time-hit" @click="openReplyDetail(rp)">
+                  <text class="reply-time" :style="themeStyles.playTextDim" @click="openReplyDetail(rp)">{{ replyTime(rp) }}</text>
+                </div>
+              </div>
+              <div class="reply-msg-hit" @click="openReplyDetail(rp)">
+                <text class="reply-msg" :style="themeStyles.playText">{{ rp.message }}</text>
+              </div>
+            </div>
+          </div>
+          <div v-if="replies.length && !replyNoMore" class="reply-more" :style="themeStyles.playPill" @click="loadMoreReplies">
+            <text class="reply-more-text" :style="themeStyles.accentText">{{ replyLoading ? '加载中…' : '加载更多评论' }}</text>
+          </div>
+          <text v-if="!replies.length && !replyLoading && !replyStatus" class="reply-status" :style="themeStyles.playTextDim">暂无评论</text>
+          <text v-if="!replies.length && replyLoading" class="reply-status" :style="themeStyles.playTextDim">评论加载中…</text>
+          </template>
+        </scroller>
+      </div>
+      <div class="pinput" :style="s2(L.rightInput, themeStyles.playPanel)">
+        <div class="pinput-box" :style="s2(L.pinBox, themeStyles.playPill)" @click="onComposeReply">
+          <text :class="cinText ? 'pinput-text' : 'pinput-ph'" :style="s2(L.pinText, cinText ? themeStyles.playText : themeStyles.playTextDim)">{{ cinText || (hasLogin ? '发一条友善的评论…' : '未登录 · 不能评论') }}</text>
+        </div>
+        <div :class="cinText ? 'pinput-send-on' : 'pinput-send'" :style="s2(L.pinSend, themeStyles.accentBg)" @click="onSendReply">
+          <text class="pinput-send-text" style="color:#FFFFFF;font-weight:700;">发送</text>
         </div>
       </div>
-      <scroller class="comments-scroll">
-        <div class="reply-writeline">
-          <div class="reply-write" @click="onWriteReply">
-            <text class="reply-write-text">写评论</text>
-          </div>
-          <!-- 未登录说明（收官文案）：显示不全 + 无法发表，引导去「我的」登录 -->
-          <text v-if="!hasLogin" class="reply-login-hint">未登录 · 评论可能显示不全，登录后可发表评论</text>
-        </div>
-        <!-- 【3.5.32】评论详情（用户 m02401-2）——与播放页评论区同一套交互：
-             点一条 → 整块换成「返回 + 作者头像/昵称/时间 + 全文 + 回复列表」。
-             图文面板比右列宽得多（896），但结构保持一模一样，避免两处行为分叉。 -->
-        <template v-if="replyDetail">
-          <div class="rv-back" @click="closeReplyDetail">
-            <text class="rv-back-t">‹ 返回评论列表</text>
-          </div>
-          <div class="rv-head" @click="openSpaceFromReply(replyDetail)">
-            <image v-if="replyDetail.avatar" class="rv-face" :src="replyDetail.avatar" :width="40" :height="40" @click="openSpaceFromReply(replyDetail)"></image>
-            <div class="rv-idcol" @click="openSpaceFromReply(replyDetail)">
-              <text class="rv-name" @click="openSpaceFromReply(replyDetail)">{{ replyDetail.name }}</text>
-              <text class="rv-time">{{ replyTime(replyDetail) }}</text>
-            </div>
-          </div>
-          <text class="rv-msg">{{ replyDetail.message }}</text>
-          <div class="rv-like" @click="toggleReplyLike(replyDetail)">
-            <image class="rv-like-icon" :src="replyDetail.liked ? ic.likeOn : ic.like" :width="15" :height="15"></image>
-            <text :class="replyDetail.liked ? 'rv-like-num-on' : 'rv-like-num'" :style="replyDetail.liked ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(replyDetail.likes) }}</text>
-          </div>
-          <text v-if="replyLikeTip" class="rv-like-tip">{{ replyLikeTip }}</text>
-          <text v-if="replyOpen.loading && !replyOpen.items.length" class="reply-sub-status">回复加载中…</text>
-          <div v-for="ch in replyOpen.items.slice(0, replyOpen.shown)" :key="'ad' + ch.rpid" class="reply-child">
-            <div class="reply-child-user" @click="openSpaceFromReply(ch)">
-              <text class="reply-name" :style="themeStyles.playTextDim" @click="openSpaceFromReply(ch)">{{ ch.name }}</text>
-            </div>
-            <text class="reply-msg">{{ ch.message }}</text>
-            <div class="rv-like-child" @click="toggleReplyLike(ch)">
-              <image class="rv-like-child-icon" :src="ch.liked ? ic.likeOn : ic.like" :width="13" :height="13"></image>
-              <text :class="ch.liked ? 'rv-like-child-num-on' : 'rv-like-child-num'">{{ formatCount(ch.likes) }}</text>
-            </div>
-          </div>
-          <div v-if="!replyOpen.loading && (replyOpen.shown < replyOpen.items.length || !replyOpen.noMore)" class="reply-more" @click="moreChildren">
-            <text class="reply-more-text">更多回复</text>
-          </div>
-          <text v-if="!replyOpen.items.length && !replyOpen.loading" class="reply-sub-status">暂无回复</text>
-        </template>
-        <template v-else>
-        <text v-if="replyStatus" class="reply-status">{{ replyStatus }}</text>
-        <div v-for="rp in replies" :key="'rp' + rp.rpid" class="reply-block">
-          <!-- 点头像或昵称 → 进用户主页；点时间或正文 → 详情（均由独立 div 承载 @click）。 -->
-          <div class="reply-item">
-            <div class="reply-head">
-              <div class="reply-user" @click="openSpaceFromReply(rp)">
-                <image v-if="rp.avatar" class="reply-face" :src="rp.avatar" :width="24" :height="24" @click="openSpaceFromReply(rp)"></image>
-                <text class="reply-name" :style="themeStyles.playTextDim" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
-              </div>
-              <div class="reply-time-hit" @click="openReplyDetail(rp)">
-                <text class="reply-time">{{ replyTime(rp) }}</text>
-              </div>
-            </div>
-            <div class="reply-msg-hit" @click="openReplyDetail(rp)">
-              <text class="reply-msg">{{ rp.message }}</text>
-            </div>
-          </div>
-        </div>
-        <div v-if="replies.length && !replyNoMore" class="reply-more" @click="loadMoreReplies">
-          <text class="reply-more-text">{{ replyLoading ? '加载中…' : '加载更多评论' }}</text>
-        </div>
-        <text v-if="!replies.length && !replyLoading && !replyStatus" class="reply-status">暂无评论</text>
-        <text v-if="!replies.length && replyLoading" class="reply-status">评论加载中…</text>
-        </template>
-      </scroller>
     </div>
 
     <!-- 全屏态独立弹幕层：必须在 .pleft / .pmid / .pright 之后，让三列的 <video> 先把 main_surface 清成 alpha=0，
@@ -1331,7 +1361,7 @@
             <text class="nx-set-title" :style="themeStyles.text">{{ space.order === 'dynamic' ? 'Ta 的动态' : (space.order === 'stow' ? '最多收藏' : '个人投稿') }}</text>
             <text class="nx-msg-action" :style="themeStyles.accentText" @click="refreshSpace">{{ space.loading ? '刷新中…' : '刷新' }}</text>
           </div>
-          <scroller ref="spaceScroller" class="nx-scroll" loadmoreoffset="60" @loadmore="onSpaceLoadMore" @scrolltolower="onSpaceLoadMore">
+          <scroller ref="spaceScroller" class="nx-scroll" loadmoreoffset="60" @scroll="onSpaceScroll" @loadmore="onSpaceLoadMore" @scrolltolower="onSpaceLoadMore">
             <div v-if="space.items.length" class="nx-grid4">
               <div v-for="(it, idx) in space.items" :key="'sp-' + idx" class="nx-card4" :style="mineCardStyle" @click="onPlayFromSpace(it)">
                 <image class="nx-thumb4" :src="it.cover" :width="L.numNext.mineCard" :height="L.numNext.mineThumbH" :style="L.mineThumbNext"></image>
@@ -1523,6 +1553,12 @@ import {
   resetDmLaneState,
   layoutUiDanmaku
 } from '../../services/bili/danmaku.js';
+import {
+  fetchDanmuInfo,
+  buildLiveAuthJson,
+  parseLiveDanmuPacket,
+  loadLiveDmNative
+} from '../../services/bili/live_danmaku.js';
 import { input } from '../../services/input.js';
 import {
   openVideo,
@@ -1994,6 +2030,15 @@ export default {
         uiLanes: [],
         uiAreaH: 0
       },
+      liveDm: {
+        connId: 0,
+        roomid: 0,
+        connected: false,
+        connecting: false,
+        status: '',
+        baseAt: 0,
+        pollTimer: 0
+      },
       /* 互动视频：一个 node 对应一个片段；choices 是该片段条件过滤后的选项。
        * history 保存每个片段的 (node, vars) 快照，「回退」不用再请求网络。 */
       interact: {
@@ -2195,7 +2240,44 @@ export default {
     },
     // 评论面板返回按钮文案（跟随所在模式）
     commentsBackLabel() {
-      return this.mode === 'article' ? '返回图文' : '返回播放';
+      return this.mode === 'article' ? '收起' : '返回播放';
+    },
+    articleStageStyle() {
+      return this.commentsOpen ? this.L.articleStageSide : this.L.articleStageFull;
+    },
+    articleStageWrapStyle() {
+      return { width: this.articleStageStyle.width };
+    },
+    articlePaperStyle() {
+      return this.commentsOpen ? this.L.articlePaperSide : this.L.articlePaperFull;
+    },
+    articleInnerNum() {
+      return this.commentsOpen ? this.L.num.artInnerSide : this.L.num.artInnerFull;
+    },
+    articleCoverH() {
+      const baseH = Number(this.article && this.article.coverDh) || 160;
+      const ratio = Math.min(1, this.articleInnerNum / 880);
+      return Math.max(80, Math.round(baseH * ratio));
+    },
+    articleCommentsRailStyle() {
+      const panel = this.themeStyles.playPanel || {};
+      const rail = this.themeStyles.rail || {};
+      return {
+        backgroundColor: panel.backgroundColor || '#0B0D12',
+        borderLeftWidth: '1px',
+        borderLeftColor: rail.borderRightColor || 'rgba(255, 255, 255, 0.09)',
+        borderRightWidth: '0px'
+      };
+    },
+    articleCommentRowStyle() {
+      const rail = this.themeStyles.rail || {};
+      return {
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        borderWidth: '0px',
+        borderBottomWidth: '1px',
+        borderBottomColor: rail.borderRightColor || 'rgba(255, 255, 255, 0.09)',
+        borderRadius: '0px'
+      };
     },
     stateLabel() {
       return STATE_LABELS[this.play.state] || '';
@@ -2381,10 +2463,10 @@ export default {
       return this.holeVisible && this.ccActive && this.ccOwned && !!this.subtitleText;
     },
     popupBarVisible() {
-      return this.holeVisible && !this.isLivePlay && this.ui.chrome === true;
+      return this.holeVisible && this.ui.chrome === true;
     },
     dmUiVisible() {
-      return this.holeVisible && !this.isLivePlay && !!this.play.useWayland &&
+      return this.holeVisible && !!this.play.useWayland &&
         this.dm.mode !== 'off' && this.dm.uiLanes.length > 0 && (this.dm.uiAreaH || 0) > 0;
     },
     dmItemClass() {
@@ -2615,7 +2697,7 @@ export default {
       return '暂无视频投稿';
     },
     mineCardStyle() {
-      return s2(this.L.mineCardNext, this.themeStyles.pill);
+      return this.s2(this.L.mineCardNext, this.themeStyles.pill);
     },
     subtitleText() {
       if (!this.ccActive || !this.ccOwned) return '';
@@ -2930,6 +3012,7 @@ export default {
   },
   async created() {
     this.gen = 0;
+    this._scrollY = { rcmd: 0, hot: 0, mine: 0, space: 0 };
     this._playBackMode = 'browse';
     this._spaceBackMode = 'browse';
     this._spaceOpeningAt = 0;
@@ -3158,8 +3241,19 @@ export default {
         this.client.setCookie(cookieFromSession(sess));
       }
       if (sess.login && sess.login.SESSDATA) {
-        // 登录态恢复：Cookie 立即生效（首屏请求依赖它）；nav 验证放后台不阻塞首屏
+        // 登录态恢复：Cookie 立即生效（首屏请求依赖它）；若缓存有 DedeUserID 先行填充 mid，
+        // 避免首屏未等 /nav 返回就点「我的」时 mid=0 导致个人主页空转；nav 验证放后台不阻塞首屏
         this.client.setCookie(cookieFromSession(sess));
+        const cachedMid = Math.floor(Number(sess.login.DedeUserID || sess.login.mid) || 0);
+        if (cachedMid > 0 && !(this.profile && this.profile.mid > 0)) {
+          this.profile = {
+            ok: true,
+            mid: cachedMid,
+            uname: sess.login.uname || ('UID ' + cachedMid),
+            face: sess.login.face || '',
+            level: Number(sess.login.level) || 0
+          };
+        }
         this.profileStatus = '验证中…';
         (async () => {
           const prof = parseNavProfile(await this.client.request('/x/web-interface/nav'));
@@ -3287,6 +3381,7 @@ export default {
       if (id === 'setting') return;
       if (id === 'mine') {
         await this.ensureMySpaceLoaded(myGen);
+        this.restoreBrowseScroll();
         return;
       }
       if (id === 'msg') {
@@ -3297,6 +3392,52 @@ export default {
       const list =
         id === 'rcmd' ? this.homeDisplayItems : id === 'hot' ? this.hotItems : id === 'search' ? this.searchItems : [];
       if (!list.length) await this.loadTab(id, myGen);
+      else this.restoreBrowseScroll();
+    },
+    readScrollY(e) {
+      if (!e) return 0;
+      const off = e.contentOffset || e;
+      const y = Number(off.y !== undefined ? off.y : off.contentOffsetY);
+      if (!isFinite(y)) return 0;
+      return Math.max(0, Math.round(Math.abs(y)));
+    },
+    onHomeScroll(e) {
+      if (!this._scrollY) this._scrollY = { rcmd: 0, hot: 0, mine: 0, space: 0 };
+      this._scrollY.rcmd = this.readScrollY(e);
+    },
+    onHotScroll(e) {
+      if (!this._scrollY) this._scrollY = { rcmd: 0, hot: 0, mine: 0, space: 0 };
+      this._scrollY.hot = this.readScrollY(e);
+    },
+    onMySpaceScroll(e) {
+      if (!this._scrollY) this._scrollY = { rcmd: 0, hot: 0, mine: 0, space: 0 };
+      this._scrollY.mine = this.readScrollY(e);
+    },
+    onSpaceScroll(e) {
+      if (!this._scrollY) this._scrollY = { rcmd: 0, hot: 0, mine: 0, space: 0 };
+      this._scrollY.space = this.readScrollY(e);
+    },
+    restoreScrollFor(key, refName) {
+      const y = this._scrollY && this._scrollY[key] ? this._scrollY[key] : 0;
+      if (!(y > 0)) return;
+      const apply = () => {
+        const el = this.$refs && this.$refs[refName];
+        if (!el) return;
+        if (typeof el.scrollTop === 'function') {
+          try {
+            el.scrollTop(y);
+          } catch (e) {}
+        }
+      };
+      this.$nextTick(() => {
+        apply();
+        setTimeout(apply, 60);
+      });
+    },
+    restoreBrowseScroll() {
+      if (this.tab === 'rcmd') this.restoreScrollFor('rcmd', 'homeScroller');
+      else if (this.tab === 'hot') this.restoreScrollFor('hot', 'hotScroller');
+      else if (this.tab === 'mine') this.restoreScrollFor('mine', 'mySpaceScroller');
     },
     // 终止二维码轮询并回到 info 态（tab 切换/取消/返回共用）
     stopQr() {
@@ -3340,7 +3481,7 @@ export default {
       }
     },
     homeBatchSize() {
-      if (this.tab === 'rcmd' && this.searchType === 'article') return 3;
+      if (this.tab === 'rcmd' && this.searchType === 'article') return 6;
       const cols = (this.L && this.L.gridNext && this.L.gridNext.cols) ||
         (this.L && this.L.num && this.L.num.cols) || 4;
       return cols * 3;
@@ -3505,6 +3646,7 @@ export default {
     },
     clearSearch() {
       const myGen = ++this.gen;
+      if (this._scrollY) this._scrollY.rcmd = 0;
       this.keyword = '';
       this.searchType = 'video';
       this.tab = 'rcmd';
@@ -3537,9 +3679,11 @@ export default {
       const myGen = ++this.gen;
       this.stopPoll();
       if (id === 'rcmd') {
+        if (this._scrollY) this._scrollY.rcmd = 0;
         this.rcmdItems = [];
         this.homeVisibleLimit = this.homeBatchSize();
       } else if (id === 'hot') {
+        if (this._scrollY) this._scrollY.hot = 0;
         this.hotItems = [];
         this.hotVisibleLimit = this.homeBatchSize();
       } else {
@@ -3629,6 +3773,7 @@ export default {
     setSearchType(id) {
       if (this.searchType === id && this.tab === 'rcmd') return;
       const myGen = ++this.gen;
+      if (this._scrollY) this._scrollY.rcmd = 0;
       this.loading = false;
       this.searchType = id;
       this.homeVisibleLimit = this.homeBatchSize();
@@ -3892,6 +4037,7 @@ export default {
       if (!this.tab || this.tab === 'search' || this.tab === 'qr') {
         this.tab = 'rcmd';
       }
+      this.restoreBrowseScroll();
     },
 
     /* ---------- 播放 ---------- */
@@ -4010,6 +4156,7 @@ export default {
           title: item.title,
           up: item.up || '',
           upMid: Number(item.upMid) || 0,
+          upFace: item.upFace || '',
           cover: item.cover || '',
           durationMs: (item.durationSec || 0) * 1000,
           qn: 0
@@ -4026,7 +4173,7 @@ export default {
       const ctx = this.makeCtx(myGen);
       await closeSession(ctx); // 幂等：防止 PLAYER_ALREADY_RUNNING
       if (this.gen !== myGen) return;
-      if (isSystemPlayer(this.videoSettings)) {
+      if (item.kind !== 'live' && isSystemPlayer(this.videoSettings)) {
         await this.playViaSystemPlayer(myGen, item);
         return;
       }
@@ -4091,6 +4238,9 @@ export default {
       this.replyCtx = { oid: r.session.aid || 0, type: 1 };
       this.loadReplies(r.session.aid || 0, 1); // 评论首屏（不阻塞播放；无 aid 内部直接返回）
       this.refreshAct();  // 点赞/投币/收藏当前态 + 计数徽标
+      if (r.session.live && !r.session.upFace && r.session.upMid > 0) {
+        this.loadLiveAnchorFace(r.session.upMid, myGen);
+      }
       this.startPoll(myGen);
       /* 不阻塞播放：x/player/v2 一次请求同时拿 CC 字幕轨道与互动视频 graph_version，
        * 失败只影响附加功能，画面与声音不受牵连。 */
@@ -4279,8 +4429,24 @@ export default {
       this.dm.failIdx = 0;
       this.dm.failCount = 0;
       logWarn('[dm] mode=' + this.dm.mode);
-      if (this.mode !== 'play' || this.isLivePlay) return;
+      if (this.mode !== 'play') return;
       if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
+      if (this.isLivePlay) {
+        if (this.dm.mode === 'off') {
+          this.dm.uiLanes = [];
+          this.dm.uiAreaH = 0;
+          this.stopDmTimer();
+          this.stopLiveDm();
+          this.liveDm.status = '弹幕已关闭';
+        } else {
+          this.startLiveDm(this.gen);
+          if (this.play.useWayland) {
+            this.startDmTimer();
+            this.tickUiDm();
+          }
+        }
+        return;
+      }
       if (this.dm.mode === 'off') {
         this.dm.uiLanes = [];
         this.dm.uiAreaH = 0;
@@ -4309,9 +4475,9 @@ export default {
       this.saveDmSettings();
       logWarn('[dm] size=' + this.dm.size + ' px=' + this.dmFontPx());
       if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
-      if (this.mode !== 'play' || this.isLivePlay || this.dm.mode === 'off') return;
+      if (this.mode !== 'play' || this.dm.mode === 'off') return;
       if (this.play.useWayland) this.tickUiDm();
-      await this.applyDmMode();
+      if (!this.isLivePlay) await this.applyDmMode();
     },
     startDmTimer() {
       if (this._dmTimer) return;
@@ -4337,6 +4503,7 @@ export default {
       this._dmLastTickKey = '';
     },
     dmSmoothPos() {
+      if (this.isLivePlay) return this.liveClockMs();
       const target = this.dmClockPos();
       const now = Date.now();
       const frozen = !this._ccAnchor || this._ccAnchor.frozen || this.play.state !== 'playing';
@@ -4402,7 +4569,7 @@ export default {
       }
     },
     tickUiDm() {
-      if (this.mode !== 'play' || !this.holeVisible || this.isLivePlay ||
+      if (this.mode !== 'play' || !this.holeVisible ||
           !this.play.useWayland || this.dm.mode === 'off' || !this.dm.list.length) {
         if (this.dm.uiLanes.length) {
           this.dm.uiLanes = [];
@@ -4455,7 +4622,111 @@ export default {
       this._dmSmoothAt = 0;
       if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
       this.stopDmTimer();
+      this.stopLiveDm();
       if (this.dm.cache && typeof this.dm.cache.clear === 'function') this.dm.cache.clear();
+    },
+    liveClockMs() {
+      if (!(this.liveDm.baseAt > 0)) return 0;
+      return Math.max(0, Date.now() - this.liveDm.baseAt);
+    },
+    stopLiveDm() {
+      if (this.liveDm.pollTimer) {
+        clearTimeout(this.liveDm.pollTimer);
+        this.liveDm.pollTimer = 0;
+      }
+      const cid = this.liveDm.connId;
+      this.liveDm.connId = 0;
+      this.liveDm.connected = false;
+      this.liveDm.connecting = false;
+      if (cid > 0) {
+        loadLiveDmNative().then((mod) => {
+          if (mod && typeof mod.disconnect === 'function') {
+            try { mod.disconnect(cid); } catch (e) {}
+          }
+        }, () => {});
+      }
+    },
+    async startLiveDm(myGen) {
+      const s = this.play.session;
+      if (!s || !s.live || !(s.roomid > 0) || this.dm.mode === 'off') return;
+      this.stopLiveDm();
+      this.liveDm.roomid = s.roomid;
+      this.liveDm.connecting = true;
+      this.liveDm.status = '连接弹幕…';
+      this.liveDm.baseAt = Date.now();
+      const info = await fetchDanmuInfo(this.client, s.roomid);
+      if (this.gen !== myGen || this.mode !== 'play' || !this.isLivePlay || this.dm.mode === 'off') {
+        this.liveDm.connecting = false;
+        return;
+      }
+      if (!info.ok || !info.hostList.length) {
+        this.liveDm.connecting = false;
+        this.liveDm.status = info.message || '弹幕配置获取失败';
+        logWarn('[livedm] getDanmuInfo fail: ' + this.liveDm.status);
+        return;
+      }
+      const mod = await loadLiveDmNative();
+      if (this.gen !== myGen || this.mode !== 'play' || !this.isLivePlay || this.dm.mode === 'off') {
+        this.liveDm.connecting = false;
+        return;
+      }
+      if (!mod) {
+        this.liveDm.connecting = false;
+        this.liveDm.status = '弹幕模块不可用';
+        return;
+      }
+      const target = info.hostList[0];
+      const uid = (this.profile && Number(this.profile.mid)) || 0;
+      const authJson = buildLiveAuthJson({ uid: uid, roomid: s.roomid, token: info.token });
+      let connId = -1;
+      try {
+        connId = mod.connect(target.host, target.port, authJson);
+      } catch (e) {
+        connId = -1;
+      }
+      if (!(connId > 0)) {
+        this.liveDm.connecting = false;
+        this.liveDm.status = '弹幕连接失败';
+        return;
+      }
+      this.liveDm.connId = connId;
+      this.liveDm.connected = true;
+      this.liveDm.connecting = false;
+      this.liveDm.status = '实时弹幕已连接';
+      if (this.play.useWayland) this.startDmTimer();
+      const pollLoop = () => {
+        if (this.gen !== myGen || this.liveDm.connId !== connId || this.dm.mode === 'off') return;
+        let msgs = [];
+        try {
+          msgs = mod.poll(connId) || [];
+        } catch (e) { msgs = []; }
+        const nowPos = this.liveClockMs();
+        if (msgs.length) {
+          let added = 0;
+          for (let i = 0; i < msgs.length; i++) {
+            const item = parseLiveDanmuPacket(msgs[i], nowPos);
+            if (item) {
+              this.dm.list.push(item);
+              added += 1;
+            }
+          }
+          if (this.dm.list.length > 120) {
+            const cutoff = nowPos - 15000;
+            this.dm.list = this.dm.list.filter((it) => it && it.progress >= cutoff);
+          }
+          if (added > 0 && this.play.useWayland && !this._dmTimer) this.startDmTimer();
+        }
+        try {
+          const st = mod.state(connId);
+          if (st && st.error && !st.active) {
+            this.liveDm.connected = false;
+            this.liveDm.status = '弹幕已断开';
+            return;
+          }
+        } catch (e) {}
+        this.liveDm.pollTimer = setTimeout(pollLoop, 250);
+      };
+      this.liveDm.pollTimer = setTimeout(pollLoop, 250);
     },
     async clearDmNative() {
       try { await player.dmClear(); } catch (e) { /* 老播放器没有这个导出，忽略 */ }
@@ -4940,7 +5211,7 @@ export default {
     /* 控件显隐：只改状态 + 热更新矩形，不重取流。暂停/播完由 chromeForState 强制显示。 */
     setChrome(v) {
       const next = !!v;
-      if (this.mode !== 'play' || this.isLivePlay) return;
+      if (this.mode !== 'play') return;
       if (this.ui.chrome === next) return;
       this.ui.chrome = next;
       /* 控件被点出来后静默 5s 自动收起；点画面任意位置切换（onVideoTap）。 */
@@ -4957,7 +5228,7 @@ export default {
      * 不能只把左右列 v-if 关掉：falcon 不主动清屏，透明空旧像素会残留（第二十六轮事故），
      * 所以模板里的占位是不透明黑的 .pside-fill。 */
     setSide(next) {
-      if (this.mode !== 'play' || this.isLivePlay) return;
+      if (this.mode !== 'play') return;
       const on = !!next;
       if (this.ui.side === on) return;
       this.ui.side = on;
@@ -5270,7 +5541,11 @@ export default {
     },
     async initExtras(myGen, item) {
       const s = this.play.session;
-      if (!s || s.live) return;
+      if (!s) return;
+      if (s.live) {
+        if (this.dm.mode !== 'off') this.startLiveDm(myGen);
+        return;
+      }
       /* 弹幕与 player/v2 无关（seg.so 是独立接口、不查登录态），所以放在
        * 最早的位置起步：即使字幕/互动信息拿不到，弹幕也该照常工作。
        * 先把模式推给 native（可能还是 off → native 一个像素都不碰），
@@ -6428,10 +6703,6 @@ export default {
       const now = Date.now();
       const st = this.play.state;
       if (st === 'loading') return; // 取流中不抢交互，避免误触
-      if (this.isLivePlay) {
-        this.onTogglePlay();
-        return;
-      }
       /* 同一次物理点击会被 .pvideo 与 <hole> 各收一次（falcon 的点击不一定从子
        * 节点冒泡，所以两个都必须绑）。不先把这个重复判掉，它会被当成一次真正的
        * 双击 → 点一下就暂停。60ms 内丢弃重复事件；真人双击的两下间隔普遍
@@ -6477,7 +6748,7 @@ export default {
     showZoomNote(scale, promptFull) {
       const pct = Math.round(scale * 100);
       const txt = promptFull
-        ? (this.isLivePlay ? '画面大小 100%（已最大）' : '请全屏后再放大（单击画面）')
+        ? '请全屏后再放大（单击画面）'
         : ('画面大小 ' + pct + '%');
       this._zoomNoteText = txt;
       this.play.note = txt;
@@ -6835,9 +7106,24 @@ export default {
       if (this.mode === 'article') this.onBackArticle();
       else this.onBack();
     },
+    async loadLiveAnchorFace(mid, myGen) {
+      try {
+        const card = await fetchSpaceCard(this.client, mid);
+        if (this.gen !== myGen || !card || !card.ok) return;
+        const s = this.play && this.play.session;
+        if (!s || !s.live) return;
+        this.play.session = Object.assign({}, s, {
+          upFace: card.face || s.upFace || '',
+          up: s.up || card.name || ''
+        });
+      } catch (e) {
+        /* 头像补拉失败不影响直播播放 */
+      }
+    },
     // 播放页「系统播放」按钮：单次调用系统播放器，不改动设置里的默认播放器选项
     async onOpenInSystemPlayer() {
       const s = (this.play && this.play.session) || {};
+      if (s.live) return;
       const item = s.live
         ? { kind: 'live', roomid: s.roomid || 0, title: this.infoTitle || s.title || '', up: s.up || '', upMid: s.upMid || 0, cover: s.cover || '' }
         : {
@@ -7125,10 +7411,25 @@ export default {
     // 轨道宽仍由 seekTrackW（= seekMetrics(右列宽)）给，DOM 与控件同源。
     /* 图文图片宽度：不改原图比例，只把超过正文可用宽（X6 880 / X7 856）的压回来。
      * 以前模板里写死 880，X7 Pro 上正文 872 宽，图片会顶到右边缘（裁 8px）。 */
-    articleImgW(dw) {
-      const max = this.L.num.cover;
+    articleImgWNum(dw) {
+      const max = this.articleInnerNum;
       const w = Number(dw) > 0 ? Number(dw) : max;
-      return (w > max ? max : w) + 'px';
+      return w > max ? max : w;
+    },
+    articleImgW(dw) {
+      return this.articleImgWNum(dw) + 'px';
+    },
+    articleImgHNum(dw, dh) {
+      const max = this.articleInnerNum;
+      const rawW = Number(dw) > 0 ? Number(dw) : max;
+      const rawH = Number(dh) > 0 ? Number(dh) : 240;
+      if (rawW > max) {
+        return Math.max(40, Math.round((rawH * max) / rawW));
+      }
+      return rawH;
+    },
+    articleImgH(dw, dh) {
+      return this.articleImgHNum(dw, dh) + 'px';
     },
     /* 拖动中：**只更新本地 seekDragMs，绝不下发 seek**。
      *
@@ -7725,6 +8026,8 @@ export default {
         this._histNeedRefresh = false;
         this.refreshMySpace();
       }
+      if (backTo === 'browse') this.restoreBrowseScroll();
+      else if (backTo === 'space') this.restoreScrollFor('space', 'spaceScroller');
       logWarn('[bili] back to ' + backTo);
     },
     /* ---------- 作者主页（点击播放页作者头像或名称进入） ---------- */
@@ -7934,17 +8237,10 @@ export default {
       this[spaceKey + 'AllCount'] = list.length;
       const limit = Math.min(list.length, this.spaceBatchSize());
       const initialSlice = list.slice(0, limit);
-      const runSwap = () => {
-        const target = this[spaceKey];
-        if (this.gen !== myGen || !target) {
-          this[timerKey] = null;
-          return;
-        }
-        target.items = initialSlice;
-        this[timerKey] = null;
-        this.resetScrollerLoadmore(spaceKey === 'space' ? 'spaceScroller' : 'mySpaceScroller');
-      };
-      this[timerKey] = setTimeout(runSwap, 16);
+      const target = this[spaceKey];
+      if (!target || this.gen !== myGen) return;
+      target.items = initialSlice;
+      this.resetScrollerLoadmore(spaceKey === 'space' ? 'spaceScroller' : 'mySpaceScroller');
     },
     async loadSpaceVideos(mid, pn, order, myGen, append) {
       this.space.loading = true;
@@ -8107,6 +8403,7 @@ export default {
       const backTo = this._spaceBackMode === 'article' && this.article && this.article.aid > 0 ? 'article' : 'browse';
       this._spaceBackMode = 'browse';
       this.mode = backTo;
+      if (backTo === 'browse') this.restoreBrowseScroll();
       if (backTo === 'article' && (!this.replyCtx || this.replyCtx.oid !== this.article.aid || this.replyCtx.type !== 12)) {
         this.replyCtx = { oid: this.article.aid, type: 12 };
         this.replyDetail = null;
@@ -8292,7 +8589,22 @@ export default {
     async ensureMySpaceLoaded(myGen) {
       const mid = this.profile && Math.floor(Number(this.profile.mid) || 0);
       if (!(mid > 0)) return;
-      if (this.mySpace.mid === mid && (this.mySpace.cardLoaded || this.mySpace.loading)) return;
+      const order = this.mySpace.order || 'pubdate';
+      const activeSameGen = this._mySpaceLoadGen === myGen && this.mySpace.loading;
+      if (this.mySpace.mid === mid && !this.mySpace.items.length) {
+        const cached = this._mySpaceCache && this._mySpaceCache[order];
+        if (cached && Array.isArray(cached.items) && cached.items.length) {
+          this.mySpace.loading = false;
+          this.mySpace.pn = cached.pn || 1;
+          this.mySpace.total = cached.total || this.mySpace.total;
+          this.mySpace.noMore = cached.noMore === true;
+          this.mySpace.status = '';
+          this.applySpaceItemsChunked('mySpace', cached.items, myGen, '_mySpaceChunkTimer');
+        }
+      }
+      if (this.mySpace.mid === mid && this.mySpace.cardLoaded && (this.mySpace.items.length || activeSameGen)) {
+        return;
+      }
       if (this.mySpace.mid !== mid) {
         this._mySpaceCache = {};
         this.mySpace = Object.assign(emptyMySpace(), {
@@ -8302,79 +8614,126 @@ export default {
           level: this.profile.level || 0
         });
       }
-      await Promise.all([
-        this.loadMySpaceCard(mid, myGen),
-        this.loadMySpaceList(mid, this.mySpace.order || 'pubdate', myGen, false)
-      ]);
+      this._mySpaceLoadGen = myGen;
+      const tasks = [];
+      if (!this.mySpace.cardLoaded && !this.mySpace.cardLoading) {
+        tasks.push(this.loadMySpaceCard(mid, myGen));
+      }
+      if (!activeSameGen && !this.mySpace.items.length) {
+        tasks.push(this.loadMySpaceList(mid, order, myGen, false));
+      }
+      if (tasks.length) await Promise.all(tasks);
     },
     async loadMySpaceCard(mid, myGen) {
       this.mySpace.cardLoading = true;
-      const r = await fetchSpaceCard(this.client, mid);
-      if (this.gen !== myGen) return;
-      this.mySpace.cardLoading = false;
-      if (!r.ok) {
-        logWarn('[bili] mySpace card fail mid=' + mid + ' stage=' + r.stage + ' msg=' + r.message);
-        return;
+      try {
+        const r = await fetchSpaceCard(this.client, mid);
+        if (this.gen !== myGen) return;
+        if (!r.ok) {
+          logWarn('[bili] mySpace card fail mid=' + mid + ' stage=' + r.stage + ' msg=' + r.message);
+          return;
+        }
+        Object.assign(this.mySpace, {
+          mid: mid,
+          cardLoaded: true,
+          name: r.name || this.mySpace.name,
+          face: r.face || this.mySpace.face,
+          sign: r.sign || '',
+          level: r.level || this.mySpace.level,
+          follower: r.follower || 0,
+          archiveCount: r.archiveCount || 0,
+          likeNum: r.likeNum || 0
+        });
+      } finally {
+        this.mySpace.cardLoading = false;
       }
-      Object.assign(this.mySpace, {
-        mid: mid,
-        cardLoaded: true,
-        name: r.name || this.mySpace.name,
-        face: r.face || this.mySpace.face,
-        sign: r.sign || '',
-        level: r.level || this.mySpace.level,
-        follower: r.follower || 0,
-        archiveCount: r.archiveCount || 0,
-        likeNum: r.likeNum || 0
-      });
     },
     async loadMySpaceList(mid, order, myGen, append) {
       this.mySpace.loading = true;
       this.mySpace.status = append ? '加载更多…' : '加载中…';
-      if (order === 'dynamic') {
-        const r = await fetchAllDynamics(this.client, { offset: append ? this.mySpace.dynamicOffset : '' });
-        if (this.gen !== myGen) return;
-        this.mySpace.loading = false;
-        if (!r || !r.ok) {
-          this.mySpace.status = (r && r.message) || '动态获取失败';
-          logWarn('[bili] mySpace dynamic fail: ' + this.mySpace.status);
+      try {
+        if (order === 'dynamic') {
+          const r = await fetchAllDynamics(this.client, { offset: append ? this.mySpace.dynamicOffset : '' });
+          if (this.gen !== myGen) {
+            if (this.mySpace.status === '加载中…' || this.mySpace.status === '加载更多…') this.mySpace.status = '';
+            return;
+          }
+          if (!r || !r.ok) {
+            this.mySpace.status = (r && r.message) || '动态获取失败';
+            logWarn('[bili] mySpace dynamic fail: ' + this.mySpace.status);
+            return;
+          }
+          const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
+          const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
+          if (append) {
+            this._mySpaceAllItems = merged.items;
+            this.mySpaceAllCount = merged.items.length;
+            const nextCount = Math.min(merged.items.length, this.mySpace.items.length + this.spaceBatchSize());
+            this.mySpace.items = merged.items.slice(0, nextCount);
+          } else {
+            this.applySpaceItemsChunked('mySpace', merged.items, myGen, '_mySpaceChunkTimer');
+          }
+          this.mySpace.dynamicOffset = r.offset || '';
+          this.mySpace.noMore = r.noMore || (append && merged.added === 0);
+          this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
+          this._mySpaceCache.dynamic = {
+            items: merged.items,
+            dynamicOffset: this.mySpace.dynamicOffset,
+            noMore: this.mySpace.noMore
+          };
+          logWarn('[bili] mySpace dynamic ok n=' + merged.items.length);
           return;
         }
-        const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
-        const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
-        if (append) {
-          this._mySpaceAllItems = merged.items;
-          this.mySpaceAllCount = merged.items.length;
-          const nextCount = Math.min(merged.items.length, this.mySpace.items.length + this.spaceBatchSize());
-          this.mySpace.items = merged.items.slice(0, nextCount);
-        } else {
-          this.applySpaceItemsChunked('mySpace', merged.items, myGen, '_mySpaceChunkTimer');
-        }
-        this.mySpace.dynamicOffset = r.offset || '';
-        this.mySpace.noMore = r.noMore || (append && merged.added === 0);
-        this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
-        this._mySpaceCache.dynamic = {
-          items: merged.items,
-          dynamicOffset: this.mySpace.dynamicOffset,
-          noMore: this.mySpace.noMore
-        };
-        logWarn('[bili] mySpace dynamic ok n=' + merged.items.length);
-        return;
-      }
-      if (order === 'history') {
-        const cursor = append ? this.mySpace.historyCursor : null;
-        if (append && (!cursor || !(cursor.viewAt > 0))) {
-          this.mySpace.loading = false;
-          this.mySpace.noMore = true;
-          this.mySpace.status = '没有更多了';
+        if (order === 'history') {
+          const cursor = append ? this.mySpace.historyCursor : null;
+          if (append && (!cursor || !(cursor.viewAt > 0))) {
+            this.mySpace.noMore = true;
+            this.mySpace.status = '没有更多了';
+            return;
+          }
+          const r = await fetchCloudHistory(this.client, cursor || {});
+          if (this.gen !== myGen) {
+            if (this.mySpace.status === '加载中…' || this.mySpace.status === '加载更多…') this.mySpace.status = '';
+            return;
+          }
+          if (!r || !r.ok) {
+            this.mySpace.status = describeListError(r);
+            logWarn('[bili] cloud history fail: ' + this.mySpace.status);
+            return;
+          }
+          const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
+          const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
+          const cut = trimToGridRows(merged.items, this.L.num.cols);
+          if (append) {
+            this._mySpaceAllItems = cut.items;
+            this.mySpaceAllCount = cut.items.length;
+            const nextCount = Math.min(cut.items.length, this.mySpace.items.length + this.spaceBatchSize());
+            this.mySpace.items = cut.items.slice(0, nextCount);
+          } else {
+            this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
+          }
+          this.mySpace.historyCursor = r.cursor;
+          this.mySpace.noMore = r.noMore || (append && merged.added === 0);
+          this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
+          this._mySpaceCache.history = {
+            items: cut.items,
+            historyCursor: r.cursor,
+            noMore: this.mySpace.noMore
+          };
+          logWarn('[bili] cloud history ok n=' + cut.items.length);
           return;
         }
-        const r = await fetchCloudHistory(this.client, cursor || {});
-        if (this.gen !== myGen) return;
-        this.mySpace.loading = false;
+        const pn = append ? (this.mySpace.pn + 1) : 1;
+        const r = await this.fetchSpaceVideosQueued(mid, pn, order, myGen, (s) => {
+          this.mySpace.status = s;
+        });
+        if (this.gen !== myGen || (r && r.stale)) {
+          if (this.mySpace.status === '加载中…' || this.mySpace.status === '加载更多…') this.mySpace.status = '';
+          return;
+        }
         if (!r || !r.ok) {
-          this.mySpace.status = describeListError(r);
-          logWarn('[bili] cloud history fail: ' + this.mySpace.status);
+          this.mySpace.status = (r && r.message) || '加载失败';
+          logWarn('[bili] mySpace videos fail order=' + order + ' ' + this.mySpace.status);
           return;
         }
         const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
@@ -8388,50 +8747,23 @@ export default {
         } else {
           this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
         }
-        this.mySpace.historyCursor = r.cursor;
+        this.mySpace.pn = r.pn;
+        this.mySpace.total = r.total || this.mySpace.total;
         this.mySpace.noMore = r.noMore || (append && merged.added === 0);
         this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
-        this._mySpaceCache.history = {
+        this._mySpaceCache[order] = {
           items: cut.items,
-          historyCursor: r.cursor,
+          pn: this.mySpace.pn,
+          total: this.mySpace.total,
           noMore: this.mySpace.noMore
         };
-        logWarn('[bili] cloud history ok n=' + cut.items.length);
-        return;
+        logWarn('[bili] mySpace videos ok order=' + order + ' pn=' + r.pn + ' n=' + cut.items.length);
+      } catch (e) {
+        this.mySpace.status = '加载异常：' + ((e && e.message) || String(e));
+        logWarn('[bili] mySpace list error order=' + order + ' ' + this.mySpace.status);
+      } finally {
+        this.mySpace.loading = false;
       }
-      const pn = append ? (this.mySpace.pn + 1) : 1;
-      const r = await this.fetchSpaceVideosQueued(mid, pn, order, myGen, (s) => {
-        this.mySpace.status = s;
-      });
-      if (this.gen !== myGen || (r && r.stale)) return;
-      this.mySpace.loading = false;
-      if (!r || !r.ok) {
-        this.mySpace.status = (r && r.message) || '加载失败';
-        logWarn('[bili] mySpace videos fail order=' + order + ' ' + this.mySpace.status);
-        return;
-      }
-      const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
-      const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
-      const cut = trimToGridRows(merged.items, this.L.num.cols);
-      if (append) {
-        this._mySpaceAllItems = cut.items;
-        this.mySpaceAllCount = cut.items.length;
-        const nextCount = Math.min(cut.items.length, this.mySpace.items.length + this.spaceBatchSize());
-        this.mySpace.items = cut.items.slice(0, nextCount);
-      } else {
-        this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
-      }
-      this.mySpace.pn = r.pn;
-      this.mySpace.total = r.total || this.mySpace.total;
-      this.mySpace.noMore = r.noMore || (append && merged.added === 0);
-      this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
-      this._mySpaceCache[order] = {
-        items: cut.items,
-        pn: this.mySpace.pn,
-        total: this.mySpace.total,
-        noMore: this.mySpace.noMore
-      };
-      logWarn('[bili] mySpace videos ok order=' + order + ' pn=' + r.pn + ' n=' + cut.items.length);
     },
     setMySpaceOrder(order) {
       if (this.tab !== 'mine' || !(this.profile && this.profile.mid > 0)) return;

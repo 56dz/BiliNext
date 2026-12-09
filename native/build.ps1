@@ -85,6 +85,17 @@ $hargs = $common + @(
 & $zig @hargs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$ldargs = $common + @(
+  '-o', "$base\libs\libjsapi_livedm.so",
+  "$base\native\csrc\livedm.c",
+  "$stubDir\libquickjs.so",
+  "$stubDir\libz.so.1",
+  '-lpthread',
+  '-Wl,-soname,libjsapi_livedm.so'
+)
+& $zig @ldargs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # ---- player2 (v2): in-process GStreamer, X6 Pro only ----
 if ($buildPlayer2) {
   # Source list is explicit (no wildcards) so a stray file can never enter the .so.
@@ -118,7 +129,7 @@ if ($Target -eq 'aarch64') {
   foreach ($sub in @('arm64', 'arm64-y02_1')) {
     $dstDir = Join-Path "$base\libs" $sub
     if (Test-Path $dstDir) {
-      foreach ($so in @('libjsapi_player.so', 'libjsapi_httpjson.so', 'libjsapi_player2.so')) {
+      foreach ($so in @('libjsapi_player.so', 'libjsapi_httpjson.so', 'libjsapi_livedm.so', 'libjsapi_player2.so')) {
         $srcSo = Join-Path "$base\libs" $so
         if (Test-Path $srcSo) { Copy-Item -Force $srcSo (Join-Path $dstDir $so) }
       }
@@ -129,7 +140,7 @@ if ($Target -eq 'aarch64') {
 Get-ChildItem "$base\libs\*.so" | Select-Object Name, Length
 # ELF structure / export check (mandatory before packaging into AMR)
 # inspect_elf.py validates EI_CLASS + e_machine per target: aarch64 must be ELFCLASS64/183
-$checkList = @('libjsapi_player.so', 'libjsapi_httpjson.so')
+$checkList = @('libjsapi_player.so', 'libjsapi_httpjson.so', 'libjsapi_livedm.so')
 if ($buildPlayer2) { $checkList += 'libjsapi_player2.so' }
 foreach ($so in $checkList) {
   python "$base\tools\inspect_elf.py" "$base\libs\$so" --target $Target | Select-Object -Last 5

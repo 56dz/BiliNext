@@ -134,6 +134,14 @@ export function buildLayout(width, height) {
   const nextCols = clamp(Math.round((availW + nextGap) / (200 + nextGap)), 3, 8);
   const nextCard = Math.max(100, Math.floor((availW - nextGap * nextCols - nextCols * 2 - 4) / nextCols));
   const nextThumbH = Math.max(60, round(nextCard * 0.46));
+  const artCardW = Math.max(180, Math.floor((availW - 10) / 2));
+
+  // ---------- 图文详情新布局（68px nx-rail + 居中纸张卡 + 可选 274px 评论侧栏） ----------
+  const artCommentW = right;
+  const artStageFullW = nextContentW;
+  const artStageSideW = Math.max(300, nextContentW - artCommentW);
+  const artPaperFullW = Math.min(720, Math.max(260, artStageFullW - 32));
+  const artPaperSideW = Math.max(260, artStageSideW - 24);
 
   const mineAvailW = Math.max(200, nextContentW - 252 - 10 - 24 - 24);
   const mineCols = clamp(Math.round((mineAvailW + nextGap) / (175 + nextGap)), 2, 5);
@@ -156,7 +164,8 @@ export function buildLayout(width, height) {
       width: availW,
       thumbH: nextThumbH,
       mineCard: mineCard,
-      mineThumbH: mineThumbH
+      mineThumbH: mineThumbH,
+      artCard: artCardW
     },
     grid: {
       cols: cols,
@@ -190,7 +199,14 @@ export function buildLayout(width, height) {
     article: {
       bodyW: bodyW,
       // 正文左右 padding 各 8 → 图片/封面可用宽
-      coverW: Math.max(120, bodyW - 16)
+      coverW: Math.max(120, bodyW - 16),
+      stageFullW: artStageFullW,
+      stageSideW: artStageSideW,
+      commentW: artCommentW,
+      paperFullW: artPaperFullW,
+      paperSideW: artPaperSideW,
+      innerFullW: Math.max(180, artPaperFullW - 40),
+      innerSideW: Math.max(180, artPaperSideW - 40)
     }
   };
 }
@@ -235,7 +251,9 @@ export function layoutStyles(L) {
       /* 【分P / 合集】右栏评论体高度：页面要在它上面扣掉 22px 的切换栏，
        * 内联样式里是 '253px' 字符串，JS 算不了，所以这里出一份数字。 */
       rightBodyH: L.play.rightBodyH,
-      cover: L.article.coverW
+      cover: L.article.coverW,
+      artInnerFull: L.article.innerFullW,
+      artInnerSide: L.article.innerSideW
     },
     page: page,
     body: page,
@@ -256,12 +274,14 @@ export function layoutStyles(L) {
     vinfoNext: { width: px(L.gridNext.card) },
     mineCardNext: { width: px(L.gridNext.mineCard) },
     mineThumbNext: { width: px(L.gridNext.mineCard), height: px(L.gridNext.mineThumbH) },
+    artCardNext: { width: px(L.gridNext.artCard) },
     numNext: {
       card: L.gridNext.card,
       thumbH: L.gridNext.thumbH,
       cols: L.gridNext.cols,
       mineCard: L.gridNext.mineCard,
       mineThumbH: L.gridNext.mineThumbH,
+      artCard: L.gridNext.artCard,
       contentW: L.contentNext.width,
       wideW: Math.max(200, L.contentNext.width - 24)
     },
@@ -304,6 +324,12 @@ export function layoutStyles(L) {
     replyUser: { width: px(Math.max(66, L.play.right - 32 - REPLY_TIME_W)) },
     replyName: { width: px(Math.max(40, L.play.right - 32 - 26 - REPLY_TIME_W)) },
     articleBody: { width: px(L.article.bodyW), height: px(L.height) },
+    articleStageFull: { width: px(L.article.stageFullW), height: px(L.height) },
+    articleStageSide: { width: px(L.article.stageSideW), height: px(L.height) },
+    articlePaperFull: { width: px(L.article.paperFullW) },
+    articlePaperSide: { width: px(L.article.paperSideW) },
+    articleComments: { width: px(L.article.commentW), height: px(L.height) },
+    articleCommentsInner: { width: px(Math.max(120, L.article.commentW - 16)) },
     cover: { width: px(L.article.coverW) }
   };
 }

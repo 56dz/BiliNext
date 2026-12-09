@@ -155,6 +155,7 @@ export function normalizeSearchLive(raw) {
     cover: normalizeCover(raw.cover || raw.user_cover || ''),
     up: stripHtml(raw.uname) || '',
     upMid: Number(raw.uid) || 0,
+    upFace: normalizeCover(raw.uface || raw.face || ''),
     online: Number(raw.online) || 0,
     cate: stripHtml(raw.cate_name) || '',
     source: 'search'

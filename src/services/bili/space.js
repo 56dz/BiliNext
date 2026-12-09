@@ -436,6 +436,11 @@ export function parseDynamicFeed(res) {
   };
 }
 
+function shouldFallbackNativeDynamic(res) {
+  if (!res || res.ok) return false;
+  return res.code === -352 || res.status === 412;
+}
+
 export function fetchSpaceDynamics(client, mid, opts) {
   const uid = posInt(mid);
   if (!uid) return Promise.resolve(fail('param', '缺少作者 ID'));
@@ -447,11 +452,15 @@ export function fetchSpaceDynamics(client, mid, opts) {
     Origin: 'https://space.bilibili.com',
     Referer: 'https://space.bilibili.com/' + uid + '/dynamic'
   });
-  return client.request(DYNAMIC_SPACE_URL, query, {
-    get: function (url, ro) {
-      return httpGetTextNative(url, { headers: headers, timeout: ro && ro.timeout });
-    }
-  }).then(parseDynamicFeed);
+  // 优先走异步 jsapi.http，避免同步 native getBinary 阻塞 UI 主线程 3-5 秒；仅遇 -352/412 风控时回退
+  return client.request(DYNAMIC_SPACE_URL, query).then((res) => {
+    if (!shouldFallbackNativeDynamic(res)) return parseDynamicFeed(res);
+    return client.request(DYNAMIC_SPACE_URL, query, {
+      get: function (url, ro) {
+        return httpGetTextNative(url, { headers: headers, timeout: ro && ro.timeout });
+      }
+    }).then(parseDynamicFeed);
+  });
 }
 
 export function fetchAllDynamics(client, opts) {
@@ -463,11 +472,15 @@ export function fetchAllDynamics(client, opts) {
     Origin: 'https://t.bilibili.com',
     Referer: 'https://t.bilibili.com/'
   });
-  return client.request(DYNAMIC_ALL_URL, query, {
-    get: function (url, ro) {
-      return httpGetTextNative(url, { headers: headers, timeout: ro && ro.timeout });
-    }
-  }).then(parseDynamicFeed);
+  // 优先走异步 jsapi.http，避免同步 native getBinary 阻塞 UI 主线程 3-5 秒；仅遇 -352/412 风控时回退
+  return client.request(DYNAMIC_ALL_URL, query).then((res) => {
+    if (!shouldFallbackNativeDynamic(res)) return parseDynamicFeed(res);
+    return client.request(DYNAMIC_ALL_URL, query, {
+      get: function (url, ro) {
+        return httpGetTextNative(url, { headers: headers, timeout: ro && ro.timeout });
+      }
+    }).then(parseDynamicFeed);
+  });
 }
 
 // 关注 / 取消关注 → {ok:true, following} | {ok:false, stage, code?, message}
