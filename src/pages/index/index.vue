@@ -952,24 +952,9 @@
             </div>
           </div>
         </template>
-        <!-- 取流中：整块视频区是 UI 像素（holeVisible=false），正好播加载动画。
-             B 站那套是「小电视 + 三个跳动的点」，falcon 没有可靠的 @keyframes，
-             所以动画由 120ms 一帧的 JS 定时器驱动（见 loadAnim / ui.frame）。 -->
+        <!-- 取流中：整块视频区是 UI 像素（holeVisible=false），仅显示居中文字提示。 -->
         <div v-if="!holeVisible" :class="isLivePlay ? 'play-idle play-idle-live' : 'play-idle'" :style="videoBoxStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
-          <div v-if="play.state === 'loading'" class="pl-load">
-            <div class="pl-tv">
-              <div class="pl-tv-screen">
-                <div class="pl-tv-bar" :style="loadBarStyle"></div>
-              </div>
-            </div>
-            <div class="pl-dots">
-              <div :class="loadDot0"></div>
-              <div :class="loadDot1"></div>
-              <div :class="loadDot2"></div>
-            </div>
-            <text class="pl-load-text">正在加载视频…</text>
-          </div>
-          <text v-else class="play-idle-text">{{ play.note || idleText }}</text>
+          <text class="play-idle-text">{{ play.state === 'loading' ? (play.note || '正在加载视频…') : (play.note || idleText) }}</text>
         </div>
       </div>
       <!-- 【CC 字幕带：18px 单行】
@@ -3226,16 +3211,8 @@ export default {
       }
       this.stopDmTimer();
     },
-    /* B 站风加载动画（小电视扫描条 + 三个跳动的点）。
-     * falcon 上没有可靠的 @keyframes / transform，所以动画只能靠 120ms 一帧地改样式；
-     * 只在 state==='loading' 期间跑，取流结束立刻停，不白烧 QuickJS 的定时器。 */
-    startLoadingAnim() {
-      if (this._loadTimer) return;
-      this._loadTimer = setInterval(() => {
-        this.ui.frame = (this.ui.frame + 1) % 120;
-      }, CHROME_LOAD_MS);
-      this._intervals.add(this._loadTimer);
-    },
+    /* 加载动画已精简为纯文字提示，不再启动 120ms 定时器以免无谓重绘 */
+    startLoadingAnim() {},
     stopLoadingAnim() {
       if (!this._loadTimer) return;
       clearInterval(this._loadTimer);

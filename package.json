@@ -2,7 +2,7 @@
   "name": "bilinext",
   "appName": "BiliNext",
   "appid": "8002026120800001",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "icon": "app_icon.png",
   "description": "BiliNext（有道 X6 Pro / X7 Pro）：磨砂玻璃 + 动态主题色新一代 B 站客户端，支持推荐/热门/顶部搜索/私信/我的/设置/DASH硬解播放与直播",
   "quickjs": {

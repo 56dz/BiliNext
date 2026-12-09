@@ -6554,7 +6554,7 @@ async function main() {
     assert.ok(/pctrl-t/.test(vue) && /\.pctrl-t/.test(less), '±10s 用左列的控制条按钮');
     assert.ok(/pctrl-play/.test(vue) && /\.pctrl-play/.test(less),
       '播放/暂停由左列 .pctrl-play 承载（中列那条控制条 3.5.12 已删）');
-    assert.ok(/pl-tv/.test(vue) && /\.pl-tv/.test(less) && /startLoadingAnim/.test(vue), '加载动画要落地');
+    assert.ok(!/pl-tv/.test(vue) && !/pl-dots/.test(vue) && /play-idle-text/.test(vue), '视频加载仅保留文字提示，不渲染方形图形加载');
     const ps = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'services', 'play_session.js'), 'utf8');
     assert.ok(/item\.useCid/.test(ps), '播放链必须支持互动片段 cid 覆盖');
     assert.ok(/bandPx/.test(ps) && /bandBox/.test(ps), 'openVideo 必须把顶栏/字幕/控制条算进矩形');
