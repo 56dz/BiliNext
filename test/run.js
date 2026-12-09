@@ -7546,11 +7546,14 @@ async function main() {
     }
   });
 
-  test('页面接线: 图文返回不切到已废弃的 search 页签且扫码页显式限定 tab === qr', () => {
+  test('页面接线: 图文返回不切到已废弃的 search 页签且扫码页显式限定 mineView/tab === qr', () => {
     const fs = require('fs');
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
-    assert.ok(src.includes('v-else-if="tab === \'qr\'" class="qr-wrap"'), 'qr-wrap 必须显式限定 tab === qr');
+    assert.ok(
+      src.includes('v-else-if="(tab === \'mine\' && mineView === \'qr\') || tab === \'qr\'" class="qr-wrap"'),
+      'qr-wrap 必须显式限定 mineView === qr 或 tab === qr'
+    );
     const backStart = src.indexOf('onBackArticle() {');
     assert.ok(backStart >= 0, '缺少 onBackArticle 方法');
     const backBody = src.slice(backStart, backStart + 300);

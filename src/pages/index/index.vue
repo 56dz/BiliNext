@@ -748,8 +748,8 @@
         </scroller>
       </div>
 
-      <!-- 扫码视图：二维码真正水平居中（左右等宽弹力列夹持），状态/按钮在左列（显式限定 tab === 'qr'，防止未知 tab 误落入登录页） -->
-      <div v-else-if="tab === 'qr'" class="qr-wrap" :style="L.contentNext">
+      <!-- 扫码视图：二维码真正水平居中（左右等宽弹力列夹持），状态/按钮在左列 -->
+      <div v-else-if="(tab === 'mine' && mineView === 'qr') || tab === 'qr'" class="qr-wrap" :style="L.contentNext">
         <div class="qr-left">
           <text class="qr-state" :style="themeStyles.text">{{ qr.message }}</text>
           <text class="qr-hint" :style="themeStyles.textDim">打开手机B站 App 扫码</text>

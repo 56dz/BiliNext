@@ -846,12 +846,21 @@ static int init_wayland_overlay_api(void) {
 }
 
 static void phys_to_wl_rect(int px, int py, int pw, int ph, int *wx, int *wy, int *ww, int *wh) {
+    int off = (g_w.panel_x_offset >= 0) ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET;
     int panel_h = (g_w.logical_w > 0) ? g_w.logical_w
                   : ((g_w.panel_x_offset == 0 && g_w.sw_scale != 0) ? 936 : 960);
-    int x = panel_h - (py + ph);
-    int y = px;
-    int w = ph;
-    int h = pw;
+    int x, y, w, h;
+    if (g_w.logical_w > 0 && g_w.logical_h > g_w.logical_w) {
+        x = px;
+        y = py;
+        w = pw;
+        h = ph;
+    } else {
+        x = panel_h - (py + ph);
+        y = off + px;
+        w = ph;
+        h = pw;
+    }
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (w < 2) w = 2;
