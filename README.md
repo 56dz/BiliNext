@@ -2,7 +2,7 @@
 
 面向网易有道词典笔（**X6 Pro / X7 Pro / X7 / P5**，RK3562，aarch64）的新一代 B 站第三方客户端，运行于有道 **Falcon 小程序框架**（Vue 2 + QuickJS + Native C++ GStreamer/MPP/DRM 播放器）。
 
-![version](https://img.shields.io/badge/version-1.0.0-FB7299)
+![version](https://img.shields.io/badge/version-1.0.1-FB7299)
 ![platform](https://img.shields.io/badge/platform-Youdao%20X6%20Pro%20%7C%20X7%20Pro%20%7C%20X7%20%7C%20P5-blue)
 ![license](https://img.shields.io/badge/license-GPL--3.0-green)
 
