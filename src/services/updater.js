@@ -108,6 +108,7 @@ export const MIRROR_PREFIX = 'https://v4.gh-proxy.org/';
 export const ASSET_NAME = 'BiliNext.amr';
 /** 下载落盘目录（miniapp 以 root 运行，该目录实测可写） */
 export const SAVE_DIR = '/userdisk/miniapp/downloaded';
+export const SAVE_DIRS = ['/userdisk/miniapp/downloaded', '/userdata/miniapp/downloaded', '/tmp'];
 /** 下载落盘文件名 */
 export const SAVE_NAME = 'BiliNext-update.amr';
 
@@ -430,24 +431,18 @@ export async function fetchLatestRelease(onlyId) {
  * @param {string} url
  * @returns {Promise<{ok:boolean, filePath?:string, message?:string}>}
  */
-export function downloadFileToDisk(url) {
+function downloadToDir(api, url, dir) {
   return new Promise((resolve) => {
-    const api = httpJsapi();
-    if (!api || typeof api.downloadFile !== 'function') {
-      resolve({ ok: false, message: 'downloadFile 不可用' });
-      return;
-    }
     let settled = false;
     const done = (v) => {
       if (settled) return;
       settled = true;
       resolve(v);
     };
-    // 硬超时：downloadFile 在本机是异步回调，回调丢失时不能让 UI 永远卡在「下载中」
     const guard = setTimeout(() => done({ ok: false, message: '下载超时' }), 120000);
     try {
       const ret = api.downloadFile(
-        { url: url, savePath: SAVE_DIR, saveName: SAVE_NAME },
+        { url: url, savePath: dir, saveName: SAVE_NAME },
         (res, err) => {
           clearTimeout(guard);
           if (err) {
@@ -459,7 +454,7 @@ export function downloadFileToDisk(url) {
           else {
             let dbg = '';
             try { dbg = JSON.stringify(res); } catch (e2) { dbg = String(res); }
-            logWarn('[bili] upd downloadFile no path, raw=' + dbg);
+            logWarn('[bili] upd downloadFile no path (' + dir + '), raw=' + dbg);
             done({ ok: false, message: '未拿到文件路径' });
           }
         }
@@ -483,6 +478,21 @@ export function downloadFileToDisk(url) {
       done({ ok: false, message: (e && e.message) || String(e) });
     }
   });
+}
+
+export async function downloadFileToDisk(url) {
+  const api = httpJsapi();
+  if (!api || typeof api.downloadFile !== 'function') {
+    return { ok: false, message: 'downloadFile 不可用' };
+  }
+  let lastRes = { ok: false, message: '下载失败' };
+  for (let i = 0; i < SAVE_DIRS.length; i++) {
+    const r = await downloadToDir(api, url, SAVE_DIRS[i]);
+    if (r && r.ok) return r;
+    lastRes = r || lastRes;
+    if (r && r.message === '下载超时') break;
+  }
+  return lastRes;
 }
 
 /**

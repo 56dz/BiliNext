@@ -118,6 +118,27 @@ export const X7P_DEFAULTS = {
   barOverlay: true
 };
 
+export const X7_DEFAULTS = {
+  width: 960, height: 266, planeId: -1, swScale: 2, panelXOffset: 0,
+  barOverlay: true
+};
+
+export const SPACEX_DEFAULTS = {
+  width: 568, height: 1210, panelWidth: 568, panelHeight: 1210,
+  panelXOffset: 0, planeId: -1, swScale: 2, direction: 180, transpose: 0,
+  barOverlay: true, isPortrait: true
+};
+
+export const X3S_DEFAULTS = {
+  width: 800, height: 254, planeId: -1, swScale: 0,
+  barOverlay: true
+};
+
+export const P5_DEFAULTS = {
+  width: 960, height: 266, planeId: -1, swScale: 0,
+  barOverlay: true
+};
+
 function num(v, fallback) {
   const n = typeof v === 'number' ? v : parseFloat(v);
   return isFinite(n) ? n : fallback;
@@ -174,40 +195,60 @@ export function buildProfile(input) {
    */
   const envW = env && env.width ? env.width : 0;
   const envH = env && env.height ? env.height : 0;
-  const envUsable = envW >= 600 && envH > 0 && envW / envH >= 2.2;
+  const envLandscape = envW >= 600 && envH > 0 && envW / envH >= 2.2;
+  const envPortrait = envW >= 500 && envH >= 1000 && envH / envW >= 1.5;
+  const envUsable = envLandscape || envPortrait;
   const modelText = String((env && env.model) || '');
-  const modelX7 = /x7/i.test(modelText);
+  const modelSpaceX = /YDPX7-7|Y07|spacex/i.test(modelText);
+  const modelX7Plain = /YDPX7-1|Orange/i.test(modelText);
+  const modelX3S = /YDPX3S|Cherry/i.test(modelText);
+  const modelP5 = /YDPP5|Almond/i.test(modelText);
+  const modelX6 = /YDPX6/i.test(modelText);
+  const modelX7 = /YDPY02|Y02/i.test(modelText) || (!modelSpaceX && !modelX7Plain && /x7/i.test(modelText));
 
-  /*
-   * 【合并时的取舍】PR #5 把 buildProfile 改成「写死两档、DEFAULT_DEVICE='x7p'」，
-   * 我们保留运行时探测（一个包同时支持 X6 Pro / X7 Pro 是发布模型）。
-   * 但 PR 的调用方与单测都习惯 buildProfile({ name: 'x6p' })，所以这里显式
-   * 认 name：给了就用，不给才走 env/模型名探测。
-   */
   const nameSel = String(o.name || ov.name || '').toLowerCase();
   const namedX7 = nameSel === 'x7p';
+  const namedX7Plain = nameSel === 'x7';
+  const namedSpaceX = nameSel === 'spacex';
+  const namedX3S = nameSel === 'x3s' || nameSel === 'x3s342';
+  const namedP5 = nameSel === 'p5';
   const namedX6 = nameSel === 'x6p';
+
+  const isPortrait = namedSpaceX || (!nameSel && (envPortrait || modelSpaceX));
+  const isX7Plain = !isPortrait && (namedX7Plain || (!nameSel && modelX7Plain));
+  const isX3S = !isPortrait && (namedX3S || (!nameSel && (modelX3S || (envLandscape && envW <= 820))));
+  const isP5 = !isPortrait && (namedP5 || (!nameSel && modelP5));
 
   // 视口：override > env（可信时） > 机型预设（认不出机型时按 X6 Pro）
   const height = clampInt(
     ov.height,
     envUsable ? envH
+      : isPortrait ? SPACEX_DEFAULTS.height
+      : isX3S ? X3S_DEFAULTS.height
+      : isP5 ? P5_DEFAULTS.height
+      : isX7Plain ? X7_DEFAULTS.height
       : namedX7 ? X7P_DEFAULTS.height
       : namedX6 ? X6P_DEFAULTS.height
       : modelX7 ? X7P_DEFAULTS.height : X6P_DEFAULTS.height,
     120,
-    1200
+    2048
   );
-  const isX7 = namedX7 ? true
-    : namedX6 ? false
-    : envUsable ? height >= 272
-    : modelX7;
-  const preset = isX7 ? X7P_DEFAULTS : X6P_DEFAULTS;
+  const isX7 = !isPortrait && !isX3S && !isP5 && !isX7Plain && (
+    namedX7 ? true
+      : namedX6 || modelX6 ? false
+      : envLandscape ? height >= 272
+      : modelX7
+  );
+  const preset = isPortrait ? SPACEX_DEFAULTS
+    : isX3S ? X3S_DEFAULTS
+    : isP5 ? P5_DEFAULTS
+    : isX7Plain ? X7_DEFAULTS
+    : isX7 ? X7P_DEFAULTS : X6P_DEFAULTS;
   const width = clampInt(ov.width, envUsable ? envW : preset.width, 320, 1920);
 
-  const panelWidth = clampInt(ov.panelWidth, PANEL.width, 240, 4096);
+  const panelWidth = clampInt(ov.panelWidth, preset.panelWidth || PANEL.width, 240, 4096);
   // 面板行数：逻辑宽度映射过去（X6P 960 行、X7P 936 行），不是固定的 960。
-  const panelHeight = clampInt(ov.panelHeight, width, 240, 4096);
+  const panelHeight = clampInt(ov.panelHeight, preset.panelHeight || width, 240, 4096);
   /*
    * 面板列偏移：JS 产出的物理矩形 x 已经是面板绝对列坐标，native 会原样
    * 加到这里的值上（do_open: g_w.rect = <panel_x_offset + req->x, ...>）。
@@ -234,17 +275,12 @@ export function buildProfile(input) {
    * （storage: bili_device_profile = {"rowOffset":12}），不用重新打包。
    */
   const rowOffset = clampInt(ov.rowOffset, 0, -64, 256);
-  const direction = clampInt(ov.direction, 270, 0, 270);
-  const transpose = clampInt(ov.transpose, 2, 1, 3);
+  const direction = clampInt(ov.direction, preset.direction !== undefined ? preset.direction : 270, 0, 270);
+  const transpose = clampInt(ov.transpose, preset.transpose !== undefined ? preset.transpose : 2, 0, 3);
   const planeId = Math.round(num(ov.planeId, preset.planeId));
-  /*
-   * swScale：解码后是否插 videoscale（见上面 X6P/X7P 的注释）。
-   * 显式 plane-id 时默认不开（走硬件缩放）；planeId<0（自选平面）默认开，
-   * 因为自选很可能挑到没有缩放器的 Smart 平面。override 可显式关掉。
-   */
-  /* X7 Pro 默认 0（硬件缩放）；只有「X6 Pro 被手动覆盖成自选平面」时才
-   * 自动开 1（自选平面可能没有缩放器）。X7 不能跟着这条规则走。 */
-  const swDefault = isX7 ? preset.swScale : (planeId < 0 ? 1 : preset.swScale);
+  const swDefault = (isX7 || isX7Plain || isPortrait || isX3S || isP5)
+    ? preset.swScale
+    : (planeId < 0 ? 1 : preset.swScale);
   const swScale = clampInt(ov.swScale, swDefault, 0, 2);
   /*
    * 【3.5.6 第四轮】bufScale：videoscale 输出相对 render-rectangle 的百分比。
@@ -261,8 +297,17 @@ export function buildProfile(input) {
   const scale = 1;
   const layout = buildLayout(width, height);
 
+  const resolvedName = nameSel || (
+    isPortrait ? 'spacex'
+      : isX3S ? 'x3s'
+      : isP5 ? 'p5'
+      : isX7Plain ? 'x7'
+      : isX7 ? 'x7p' : 'x6p'
+  );
+
   return {
-    name: String(nameSel || (isX7 ? 'x7p' : 'x6p')),
+    name: String(resolvedName),
+    isPortrait: isPortrait,
     source: ov.width || ov.height ? 'override' : envUsable ? 'env' : 'default',
     env: env ? { width: env.width, height: env.height, model: env.model } : null,
     design: { width: DESIGN.width, height: DESIGN.height },
@@ -273,7 +318,7 @@ export function buildProfile(input) {
     layout: layout,
     logical: { width: width, height: height },
     // logicalRectToPhysicalRect 用的 physical：height 必须是「面板行数」
-    physical: { width: height, height: panelHeight },
+    physical: { width: isPortrait ? width : height, height: panelHeight },
     panelXOffset: panelXOffset,
     panelYOffset: panelYOffset,
     rowOffset: rowOffset,
@@ -286,8 +331,8 @@ export function buildProfile(input) {
     bufScale: bufScale,
     /* 【PR #5】控制条是否浮在画面上，见 play_session.js 的 reserveBottom。 */
     barOverlay: preset.barOverlay !== false,
-    videoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: layout.play.videoH },
-    liveVideoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: height }
+    videoArea: { x: isPortrait ? 0 : layout.play.left, y: 0, width: layout.play.videoW, height: layout.play.videoH },
+    liveVideoArea: { x: isPortrait ? 0 : layout.play.left, y: 0, width: layout.play.videoW, height: isPortrait ? layout.play.videoH : height }
   };
 }
 
@@ -321,7 +366,7 @@ export function playVideoRectsFor(videoWidth, videoHeight, profile, live, box) {
     width: fit.width,
     height: fit.height
   };
-  let physical = logicalRectToPhysicalRect(logical, p.logical, p.physical);
+  let physical = logicalRectToPhysicalRect(logical, p.logical, p.physical, p.direction);
   /* 行方向原点补偿（见 buildProfile 里 rowOffset 的注释）。默认 0。 */
   physical.y += Math.round(p.rowOffset || 0);
   /* 【PR #5】X7 走 videoscale + 自选 overlay 平面，驱动会把 render-rectangle
@@ -423,7 +468,7 @@ export function playFrameFor(profile, live, box) {
     width: Math.max(2, Math.round(Number(area.width) || 16)),
     height: Math.max(2, Math.round(Number(area.height) || 16))
   };
-  let physical = logicalRectToPhysicalRect(logical, p.logical, p.physical);
+  let physical = logicalRectToPhysicalRect(logical, p.logical, p.physical, p.direction);
   physical.y += Math.round(p.rowOffset || 0);
   physical = alignPlane16(physical, p);
   return { logical: logical, physical: physical };

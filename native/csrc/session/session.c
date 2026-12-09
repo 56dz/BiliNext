@@ -435,6 +435,8 @@ typedef struct {
     /* 全屏 cover 的裁切量（物理像素，左右/上下各裁这么多）；见 session.h */
     int crop_x;
     int crop_y;
+    int logical_w;
+    int logical_h;
     /* 【第二十九轮 v6】首帧时打一次 sink 实际协商到的 caps。
      * 排查绿边只需要一行：buffer 尺寸与 render-rect 是否相等。
      * 每次 OPEN 清零。 */
@@ -704,9 +706,54 @@ static int is_http(const char *s) {
 }
 
 static int rotation_for_transpose(int t) {
+    if (t == 0) return 0;
     if (t == 1) return 90;
     if (t == 3) return 180;
-    return 270; /* t == 2，JS 恒传 */
+    return 270; /* t == 2，横屏默认 */
+}
+
+static int has_gst_factory(const char *factory_name) {
+    void *f;
+    if (!factory_name || !factory_name[0]) return 0;
+    f = gst_element_factory_find(factory_name);
+    if (!f) return 0;
+    gst_object_unref(f);
+    return 1;
+}
+
+static int elem_has_prop(const char *factory_name, const char *prop_name) {
+    static struct {
+        char fac[32];
+        char prop[32];
+        int val;
+    } cache[24];
+    static int ncache = 0;
+    int i;
+    GstElement *el;
+    int found = 0;
+
+    if (!factory_name || !prop_name) return 0;
+    for (i = 0; i < ncache; i++) {
+        if (strcmp(cache[i].fac, factory_name) == 0 &&
+            strcmp(cache[i].prop, prop_name) == 0) {
+            return cache[i].val;
+        }
+    }
+    el = gst_element_factory_make(factory_name, NULL);
+    if (el) {
+        void *klass = *(void **)el;
+        if (klass && g_object_class_find_property(klass, prop_name) != NULL) {
+            found = 1;
+        }
+        gst_object_unref(el);
+    }
+    if (ncache < (int)(sizeof(cache) / sizeof(cache[0]))) {
+        snprintf(cache[ncache].fac, sizeof(cache[ncache].fac), "%s", factory_name);
+        snprintf(cache[ncache].prop, sizeof(cache[ncache].prop), "%s", prop_name);
+        cache[ncache].val = found;
+        ncache++;
+    }
+    return found;
 }
 
 /*
@@ -799,12 +846,14 @@ static int init_wayland_overlay_api(void) {
 }
 
 static void phys_to_wl_rect(int px, int py, int pw, int ph, int *wx, int *wy, int *ww, int *wh) {
-    int off = (g_w.panel_x_offset >= 0) ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET;
-    int panel_h = (g_w.panel_x_offset == 0 && g_w.sw_scale != 0) ? 936 : 960;
+    int panel_h = (g_w.logical_w > 0) ? g_w.logical_w
+                  : ((g_w.panel_x_offset == 0 && g_w.sw_scale != 0) ? 936 : 960);
     int x = panel_h - (py + ph);
-    int y = off + px;
+    int y = px;
     int w = ph;
     int h = pw;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
     if (w < 2) w = 2;
     if (h < 2) h = 2;
     *wx = x;
@@ -1726,7 +1775,31 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
          * max-errors=16：连续 16 帧都解不出来才报 flow error（默认 -1 是
          * 无限容忍，直播里会一直吐坏帧）。
          */
-        const char *mpperr = " ignore-error=false max-errors=16";
+        char mppargs[128];
+        char vflip[64];
+        int dec_rot = decoder_rotation();
+        int has_mpp_rot = elem_has_prop("mppvideodec", "rotation");
+        int has_mpp_ign = elem_has_prop("mppvideodec", "ignore-error");
+        int has_mpp_maxe = elem_has_prop("mppvideodec", "max-errors");
+        mppargs[0] = '\0';
+        if (has_mpp_rot) {
+            snprintf(mppargs + strlen(mppargs), sizeof(mppargs) - strlen(mppargs),
+                     " rotation=%d", dec_rot);
+        }
+        if (has_mpp_ign) {
+            snprintf(mppargs + strlen(mppargs), sizeof(mppargs) - strlen(mppargs),
+                     " ignore-error=false");
+        }
+        if (has_mpp_maxe) {
+            snprintf(mppargs + strlen(mppargs), sizeof(mppargs) - strlen(mppargs),
+                     " max-errors=16");
+        }
+        vflip[0] = '\0';
+        if (!g_w.use_wayland && dec_rot != 0 && !has_mpp_rot && has_gst_factory("videoflip")) {
+            const char *dir = (dec_rot == 90) ? "90r" : (dec_rot == 180) ? "180" : "90l";
+            snprintf(vflip, sizeof(vflip), "videoflip video-direction=%s ! ", dir);
+        }
+        const char *mpperr = mppargs;
         /*
          * videorate 把源帧率归一到面板率（30fps -> 59.88fps，复制帧）。
          * 曾怀疑它复制帧时复用 buffer 造成闪白，实测旁路掉反而更差
@@ -1755,7 +1828,8 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
          * 所以它不是闪白的原因，保留以维持帧率。
          * 显式设 sync-mode 同样无收益，故不设（用驱动默认 auto flip）。
          */
-        const char *skip_s = "skip-vsync=true";
+        const char *far_s = elem_has_prop("kmssink", "force-aspect-ratio") ? "force-aspect-ratio=false" : "";
+        const char *skip_s = elem_has_prop("kmssink", "skip-vsync") ? "skip-vsync=true" : "";
         const char *syncmode = "";
         /*
          * 蓝牙时给视频负 ts-offset 把它整体提前，抵消 A2DP 端到端延迟。
@@ -1796,53 +1870,55 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
                 snprintf(desc, sizeof(desc),
                          "queue max-size-buffers=%d max-size-bytes=%d "
                          "max-size-time=%lld ! "
-                         "h264parse ! mppvideodec rotation=%d%s ! "
+                         "h264parse ! mppvideodec%s ! "
                          "%s"
                          "%s"
                          "waylandsink name=vsink sync=true max-lateness=%d qos=%s %s",
                          qbufs, qbytes, qns,
-                         decoder_rotation(), mpperr, fpscap, vrate,
+                         mppargs, fpscap, vrate,
                          late_ms, qos_s, tsoff);
             } else {
                 snprintf(desc, sizeof(desc),
                          /* 视频队列必须按「时间/字节」限界，不能按 buffer 个数（见 PB2_VIDEO_QUEUE_*） */
                          "queue max-size-buffers=%d max-size-bytes=%d "
                          "max-size-time=%lld ! "
-                         "h264parse ! mppvideodec rotation=%d%s ! "
+                         "h264parse ! mppvideodec%s ! "
+                         "%s"
                          "%s"
                          "%s"
                          "kmssink name=vsink %sdriver-name=rockchip sync=true "
-                         "max-lateness=%d qos=%s force-aspect-ratio=false %s %s %s "
+                         "max-lateness=%d qos=%s %s %s %s %s "
                          "render-rectangle=%s",
                          qbufs, qbytes, qns,
-                         decoder_rotation(), mpperr, fpscap, vrate, kms_plane_arg(),
-                         late_ms, qos_s, tsoff, skip_s, syncmode, g_w.rect);
+                         mppargs, vflip, fpscap, vrate, kms_plane_arg(),
+                         late_ms, qos_s, far_s, tsoff, skip_s, syncmode, g_w.rect);
             }
         } else if (strstr(cn, "h265") || strstr(cn, "hevc")) {
             if (g_w.use_wayland) {
                 snprintf(desc, sizeof(desc),
                          "queue max-size-buffers=%d max-size-bytes=%d "
                          "max-size-time=%lld ! "
-                         "h265parse ! mppvideodec rotation=%d%s ! "
+                         "h265parse ! mppvideodec%s ! "
                          "%s"
                          "%s"
                          "waylandsink name=vsink sync=true max-lateness=%d qos=%s %s",
                          qbufs, qbytes, qns,
-                         decoder_rotation(), mpperr, fpscap, vrate,
+                         mppargs, fpscap, vrate,
                          late_ms, qos_s, tsoff);
             } else {
                 snprintf(desc, sizeof(desc),
                          "queue max-size-buffers=%d max-size-bytes=%d "
                          "max-size-time=%lld ! "
-                         "h265parse ! mppvideodec rotation=%d%s ! "
+                         "h265parse ! mppvideodec%s ! "
+                         "%s"
                          "%s"
                          "%s"
                          "kmssink name=vsink %sdriver-name=rockchip sync=true "
-                         "max-lateness=%d qos=%s force-aspect-ratio=false %s %s %s "
+                         "max-lateness=%d qos=%s %s %s %s %s "
                          "render-rectangle=%s",
                          qbufs, qbytes, qns,
-                         decoder_rotation(), mpperr, fpscap, vrate, kms_plane_arg(),
-                         late_ms, qos_s, tsoff, skip_s, syncmode, g_w.rect);
+                         mppargs, vflip, fpscap, vrate, kms_plane_arg(),
+                         late_ms, qos_s, far_s, tsoff, skip_s, syncmode, g_w.rect);
             }
         } else {
             pb2_logf("pad-added: unsupported video caps %s", cn);
@@ -3512,26 +3588,13 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
     g_w.is_live = is_live_request(req);
     g_w.direct_http = 0;
     if (g_w.is_live) {
-        /*
-         * g_w.src 清零：直播没有 pb2_src_t 语义（无 ffmpeg、无 FIFO），
-         * 但结构体可能残留上一次点播会话的 is_http/baseMs/pid 等字段。
-         * 虽然直播路径上所有消费点都已用 is_live 或 src_ready 挡掉，
-         * 清零是防止将来新增代码误读（尤其 pb2_src_alive/reap_if_dead
-         * 这类按 pid 判活的函数）。
-         */
+        int has_flv = has_gst_factory("flvdemux");
+        int is_flv = url_ends_flv(req->input);
         memset(&g_w.src, 0, sizeof(g_w.src));
         g_w.src.hold_fd = -1;
         g_w.src.hold_fd2 = -1;
         g_w.base_ms = 0;
         g_w.src_ready = 0;
-        /*
-         * 【P1-5】直播 URL 实测 600~900 字符，loc1 只有 1200。
-         * 一旦 URL 里有需要转义的字符（`"` 或反斜杠）导致膨胀越界，
-         * 以前会静默截断，souphttpsrc 拿半截 location 去请求 → CDN 403，
-         * 用户看到「直播永远转圈」，日志里只有 soup 的错误，看不出根因。
-         * 现在明确判失败：打一条能一眼定位的日志 + patch_error，
-         * 直接返回 -1 让 do_open/recover 走统一的失败路径。
-         */
         if (desc_escape(req->input, loc1, sizeof(loc1)) != 0) {
             pb2_logf("live: URL TOO LONG for desc buffer (input=%u bytes, cap=%u) "
                      "-> escaped location truncated, refusing to start",
@@ -3541,30 +3604,27 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
             return -1;
         }
         loc2[0] = '\0';
-        pb2_logf("live: direct gst path (durationMs=%d, url ends .flv=%d)",
-                 (int)req->durationMs, url_ends_flv(req->input));
-        /*
-         * desc 里只写 location。
-         *
-         * 为什么 `user-agent` / `extra-headers` 不写进 desc：
-         *   - `extra-headers` 的属性类型是 **GstStructure**
-         *     （`gst-inspect-1.0 souphttpsrc` 报 `Boxed pointer of type
-         *     "GstStructure"`），不是 string。写 `(string)"..."` 会被
-         *     gst_util_set_object_arg 拒绝并静默不生效；写裸
-         *     `extra-headers,Referer=...` 又会在 desc 词法层和后面的
-         *     `! flvdemux` 撞在一起（逗号/空格语义不同），很容易解析成
-         *     别的属性。
-         *   - 所以这里 desc 只留 location（唯一需要转义的字符串），
-         *     UA 与 Referer 在 parse 成功后用 gst_util_set_object_arg
-         *     直接设到 souphttpsrc 元素上（见下面 live 分支的收尾）。
-         *   - 结构体名必须打头：`extra-headers,Referer=<url>`。只写
-         *     `Referer=<url>` 会被当成「无字段名的单值」，静默不生效，
-         *     而 B 站直播 CDN 不带 Referer 直接 403（早前实测过）。
-         */
-        n = snprintf(desc, sizeof(desc),
-                     "souphttpsrc name=src location=\"%s\" ! flvdemux name=vd", loc1);
-        off = (size_t)(n > 0 ? n : 0);
-        goto parse_it;
+        pb2_logf("live: direct gst path (durationMs=%d, url ends .flv=%d, has_flvdemux=%d)",
+                 (int)req->durationMs, is_flv, has_flv);
+        if (has_flv) {
+            n = snprintf(desc, sizeof(desc),
+                         "souphttpsrc name=src location=\"%s\" ! flvdemux name=vd", loc1);
+            off = (size_t)(n > 0 ? n : 0);
+            goto parse_it;
+        }
+        if (!is_flv && has_gst_factory("hlsdemux") && has_gst_factory("tsdemux")) {
+            n = snprintf(desc, sizeof(desc),
+                         "souphttpsrc name=src location=\"%s\" ! hlsdemux ! tsdemux name=vd", loc1);
+            off = (size_t)(n > 0 ? n : 0);
+            goto parse_it;
+        }
+        if (!is_flv && has_gst_factory("qtdemux")) {
+            n = snprintf(desc, sizeof(desc),
+                         "souphttpsrc name=src location=\"%s\" ! qtdemux name=vd", loc1);
+            off = (size_t)(n > 0 ? n : 0);
+            goto parse_it;
+        }
+        pb2_logf("live: flvdemux missing on this firmware -> falling back to ffmpeg pb2_src_open");
     }
 
     if (!g_w.is_live && is_http(req->input) && (!req->input2 || !req->input2[0])) {
@@ -3652,22 +3712,28 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
             char vpost[256];
             video_pre_rate_desc(vpre, sizeof(vpre));
             video_post_rate_desc(vpost, sizeof(vpost));
+            char mpp_rot_arg[32];
+            const char *far_s = elem_has_prop("kmssink", "force-aspect-ratio") ? "force-aspect-ratio=false" : "";
+            const char *skip_s = elem_has_prop("kmssink", "skip-vsync") ? "skip-vsync=true" : "";
+            mpp_rot_arg[0] = '\0';
+            if (elem_has_prop("mppvideodec", "rotation")) {
+                snprintf(mpp_rot_arg, sizeof(mpp_rot_arg), " rotation=%d", decoder_rotation());
+            }
             if (g_w.use_wayland) {
                 n = snprintf(desc, sizeof(desc),
-                             "filesrc location=\"%s\" ! %s ! mppvideodec rotation=%d ! "
+                             "filesrc location=\"%s\" ! %s ! mppvideodec%s ! "
                              "%svideorate ! %s"
                              "waylandsink name=vsink sync=true max-lateness=%d",
-                             loc1, parser, decoder_rotation(), vpre, vpost,
+                             loc1, parser, mpp_rot_arg, vpre, vpost,
                              PB2_MAX_LATENESS);
             } else {
                 n = snprintf(desc, sizeof(desc),
-                             "filesrc location=\"%s\" ! %s ! mppvideodec rotation=%d ! "
+                             "filesrc location=\"%s\" ! %s ! mppvideodec%s ! "
                              "%svideorate ! %s"
                              "kmssink name=vsink %sdriver-name=rockchip sync=true "
-                             "max-lateness=%d qos=true force-aspect-ratio=false "
-                             "skip-vsync=true render-rectangle=%s",
-                             loc1, parser, decoder_rotation(), vpre, vpost, kms_plane_arg(),
-                             PB2_MAX_LATENESS, g_w.rect);
+                             "max-lateness=%d qos=true %s %s render-rectangle=%s",
+                             loc1, parser, mpp_rot_arg, vpre, vpost, kms_plane_arg(),
+                             PB2_MAX_LATENESS, far_s, skip_s, g_w.rect);
             }
             g_w.vbranch = 1; /* 固定分支，不走 pad-added */
             raw_fixed = 1;
@@ -4003,6 +4069,8 @@ static void do_open(pb2_open_req_t *req) {
     g_w.buf_scale = (req->bufScale >= 50 && req->bufScale <= 400) ? req->bufScale : 100;
     g_w.crop_x = (req->cropX > 0 && req->cropX <= 2048) ? req->cropX : 0;
     g_w.crop_y = (req->cropY > 0 && req->cropY <= 2048) ? req->cropY : 0;
+    g_w.logical_w = (req->logicalW > 0 && req->logicalW <= 4096) ? req->logicalW : 0;
+    g_w.logical_h = (req->logicalH > 0 && req->logicalH <= 4096) ? req->logicalH : 0;
 
     g_w.use_wayland = 0;
     g_w.wl_display = NULL;
@@ -6762,6 +6830,7 @@ int pb2_session_buf_scale(void) {
 /* 1 = 本会话因音频设备被占而主动降级为无声（片源本身有音轨） */
 int pb2_session_audio_off(void) { return g_w.audio_off; }
 int pb2_session_use_wayland(void) { return g_w.use_wayland ? 1 : 0; }
+int pb2_session_has_flvdemux(void) { return has_gst_factory("flvdemux"); }
 
 unsigned long long pb2_session_frames(void) {
     return atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed);

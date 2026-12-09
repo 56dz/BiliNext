@@ -175,24 +175,30 @@ export function probeLogicalVideoRect(videoWidth, videoHeight) {
 // 旧实现是 x=(266-h)/2（恒 0）、y=(960-w)/2（面板内居中）。它在
 // "视频本来就水平居中于 960 逻辑面"时与真变换重合（老布局 16:9 差 1px），
 // 一旦左右栏宽度变化或视频不再占满整列高度，就会偏出去（新布局 16:9 偏 65px）。
-export function logicalRectToPhysicalRect(rect, logical, physical) {
+export function logicalRectToPhysicalRect(rect, logical, physical, direction) {
   const box = logical || LOGICAL;
   const panel = physical || PHYSICAL;
+  const dir = typeof direction === 'number' && isFinite(direction) ? direction : 270;
   const x = Math.round(typeof rect.x === 'number' && isFinite(rect.x) ? rect.x : num(rect.x, 0));
   const y = Math.round(typeof rect.y === 'number' && isFinite(rect.y) ? rect.y : num(rect.y, 0));
   const w = Math.round(num(rect.width, box.height));
   const h = Math.round(num(rect.height, box.width));
-  /*
-   * 【3.5.6 第二十九轮】输出必须对齐到偶数 —— NV12 的 UV 平面按 2x2 采样。
-   *
-   * 真机横屏视频**左侧那条纯绿细线**就是这里来的：中列 457x280 里 fit 出
-   * 逻辑 457x257，物理变成 {x:12, y:271, w:257, h:457}。native 的
-   * normalize_video_rect 只把宽高改成了 256/456，**起点 y=271 仍是奇数**，
-   * 色度相位错位，最边缘那一列取到 YUV 全 0（= 绿）。
-   *
-   * x/y 向上取偶（不把上一列无效 chroma 包进来），宽高向下取偶；
-   * 最多挪 1px，肉眼无感，但色度相位一定对齐。
-   */
+  if (dir === 0 || dir === 180) {
+    return {
+      x: (x + 1) & ~1,
+      y: (y + 1) & ~1,
+      width: Math.max(2, w & ~1),
+      height: Math.max(2, h & ~1)
+    };
+  }
+  if (dir === 90) {
+    return {
+      x: Math.max(0, (panel.width - (y + h) + 1) & ~1),
+      y: (x + 1) & ~1,
+      width: Math.max(2, h & ~1),
+      height: Math.max(2, w & ~1)
+    };
+  }
   return {
     x: (y + 1) & ~1,
     y: (panel.height - (x + w) + 1) & ~1,

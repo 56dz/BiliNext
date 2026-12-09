@@ -502,14 +502,73 @@ static int parse_pct(const char *buf) {
     return -1;
 }
 
+static int parse_cget_pct(const char *buf, int *out_min, int *out_max) {
+    int p = parse_pct(buf);
+    const char *m1, *m2, *valp;
+    long vmin = 0, vmax = 255, v = 0;
+
+    if (!buf) return -1;
+    m1 = strstr(buf, "min=");
+    m2 = strstr(buf, "max=");
+    if (m1 && m2) {
+        sscanf(m1 + 4, "%ld", &vmin);
+        sscanf(m2 + 4, "%ld", &vmax);
+    }
+    if (out_min) *out_min = (int)vmin;
+    if (out_max) *out_max = (int)vmax;
+    if (p >= 0) return p;
+
+    valp = strstr(buf, ": values=");
+    if (!valp) valp = strstr(buf, "values=");
+    if (!valp) return -1;
+    valp = strchr(valp, '=');
+    if (!valp) return -1;
+    if (sscanf(valp + 1, "%ld", &v) != 1) return -1;
+    if (vmax <= vmin) return -1;
+    if (v <= vmin) return 0;
+    if (v >= vmax) return 100;
+    return (int)(((v - vmin) * 100 + (vmax - vmin) / 2) / (vmax - vmin));
+}
+
+static struct {
+    int inited;
+    int spk_card;
+    int spk_numid;
+    char spk_ctl[48];
+    int has_playback_path;
+} g_audio_cfg = {0, 1, -1, "Master", -1};
+
+static int parse_json_int_field(const char *json, const char *key, int *out_val) {
+    const char *p = json;
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    p = strstr(json, pat);
+    if (!p) return -1;
+    p = strchr(p + strlen(pat), ':');
+    if (!p) return -1;
+    p++;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p == '"') p++;
+    if ((*p >= '0' && *p <= '9') || *p == '-') {
+        int v = 0;
+        if (sscanf(p, "%d", &v) == 1) {
+            *out_val = v;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static int mixer_get_pct(int card, const char *ctl) {
     char buf[2048];
+    char card_s[16];
     char *argv0[8];
 
+    snprintf(card_s, sizeof(card_s), "%d", card);
     buf[0] = '\0';
     argv0[0] = (char *)"/usr/bin/amixer";
     argv0[1] = (char *)"-c";
-    argv0[2] = (char *)(card == 0 ? "0" : "1");
+    argv0[2] = card_s;
     argv0[3] = (char *)"sget";
     argv0[4] = (char *)ctl;
     argv0[5] = NULL;
@@ -520,6 +579,116 @@ static int mixer_get_pct(int card, const char *ctl) {
     }
 
     return parse_pct(buf);
+}
+
+static int mixer_cget_pct(int card, int numid, int *out_min, int *out_max) {
+    char buf[2048];
+    char card_s[16];
+    char num_s[32];
+    char *argv0[8];
+
+    snprintf(card_s, sizeof(card_s), "%d", card);
+    snprintf(num_s, sizeof(num_s), "numid=%d", numid);
+    buf[0] = '\0';
+    argv0[0] = (char *)"/usr/bin/amixer";
+    argv0[1] = (char *)"-c";
+    argv0[2] = card_s;
+    argv0[3] = (char *)"cget";
+    argv0[4] = num_s;
+    argv0[5] = NULL;
+    if (pb2_run(argv0, buf, sizeof(buf), 1500) != 0) {
+        argv0[0] = (char *)"/bin/amixer";
+        buf[0] = '\0';
+        if (pb2_run(argv0, buf, sizeof(buf), 1500) != 0) return -1;
+    }
+
+    return parse_cget_pct(buf, out_min, out_max);
+}
+
+static int mixer_cset_pct(int card, int numid, int pct) {
+    int vmin = 0, vmax = 255;
+    long raw;
+    char card_s[16];
+    char num_s[32];
+    char val_s[32];
+    char *argv0[8];
+
+    if (mixer_cget_pct(card, numid, &vmin, &vmax) < 0) return 0;
+    if (vmax <= vmin) return 0;
+    raw = vmin + ((long)(vmax - vmin) * pct + 50) / 100;
+    snprintf(card_s, sizeof(card_s), "%d", card);
+    snprintf(num_s, sizeof(num_s), "numid=%d", numid);
+    snprintf(val_s, sizeof(val_s), "%ld,%ld", raw, raw);
+    argv0[0] = (char *)"/usr/bin/amixer";
+    argv0[1] = (char *)"-c";
+    argv0[2] = card_s;
+    argv0[3] = (char *)"cset";
+    argv0[4] = num_s;
+    argv0[5] = val_s;
+    argv0[6] = NULL;
+    if (pb2_run(argv0, NULL, 0, 1500) != 0) {
+        argv0[0] = (char *)"/bin/amixer";
+        if (pb2_run(argv0, NULL, 0, 1500) != 0) return 0;
+    }
+    return 1;
+}
+
+static void detect_speaker_audio_cfg(void) {
+    char buf[4096];
+    char tmp[64];
+    int card = -1, numid = -1;
+    if (g_audio_cfg.inited) return;
+    g_audio_cfg.inited = 1;
+
+    if (pb2_read_small_file("/etc/youdao_hal_audio_config.json", buf, sizeof(buf)) > 0) {
+        if (parse_json_int_field(buf, "speaker_card_id", &card) == 0 && card >= 0) {
+            g_audio_cfg.spk_card = card;
+            if (parse_json_int_field(buf, "speaker_vol_ctl_numid", &numid) == 0 && numid > 0) {
+                g_audio_cfg.spk_numid = numid;
+            }
+            pb2_logf("mixer: hal_audio_config card=%d numid=%d", g_audio_cfg.spk_card,
+                     g_audio_cfg.spk_numid);
+        }
+    }
+
+    if (g_audio_cfg.spk_numid <= 0) {
+        static const int try_cards[] = {1, 0, 2};
+        static const char *try_ctls[] = {"Master", "Speaker", "DAC"};
+        size_t ci, ki;
+        int found = 0;
+        if (card >= 0) {
+            for (ki = 0; ki < sizeof(try_ctls) / sizeof(try_ctls[0]); ki++) {
+                if (mixer_get_pct(card, try_ctls[ki]) >= 0) {
+                    snprintf(g_audio_cfg.spk_ctl, sizeof(g_audio_cfg.spk_ctl), "%s", try_ctls[ki]);
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        for (ci = 0; ci < sizeof(try_cards) / sizeof(try_cards[0]) && !found; ci++) {
+            for (ki = 0; ki < sizeof(try_ctls) / sizeof(try_ctls[0]); ki++) {
+                if (mixer_get_pct(try_cards[ci], try_ctls[ki]) >= 0) {
+                    g_audio_cfg.spk_card = try_cards[ci];
+                    snprintf(g_audio_cfg.spk_ctl, sizeof(g_audio_cfg.spk_ctl), "%s", try_ctls[ki]);
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        pb2_logf("mixer: probed spk card=%d ctl=%s found=%d", g_audio_cfg.spk_card,
+                 g_audio_cfg.spk_ctl, found);
+    }
+
+    g_audio_cfg.has_playback_path = (mixer_get(0, "Playback Path", tmp, sizeof(tmp)) == 0) ? 1 : 0;
+}
+
+static int spk_volume_read_pct(void) {
+    detect_speaker_audio_cfg();
+    if (g_audio_cfg.spk_numid > 0) {
+        int pct = mixer_cget_pct(g_audio_cfg.spk_card, g_audio_cfg.spk_numid, NULL, NULL);
+        if (pct >= 0) return pct;
+    }
+    return mixer_get_pct(g_audio_cfg.spk_card, g_audio_cfg.spk_ctl);
 }
 
 /*
@@ -576,7 +745,7 @@ int pb2_mixer_volume_read(const char *bt_ctl_name) {
          */
         return mixer_get_pct_bluealsa(bt_ctl_name);
     }
-    return mixer_get_pct(1, "Master");
+    return spk_volume_read_pct();
 }
 
 /*
@@ -625,27 +794,19 @@ int pb2_mixer_setup(void) {
      * 也让 /tmp/pb2_mute 之外多出一条"隐式静音"路径。
      */
     {
-        int pct = mixer_get_pct(1, "Master");
+        int pct = spk_volume_read_pct();
         if (pct < 0) {
-            /*
-             * 读不到 Master 就保守不动。宁可没声（用户可手动调），
-             * 也不要覆盖用户设置。
-             */
-            pb2_logf("mixer: master read failed -> leave everything untouched");
+            pb2_logf("mixer: speaker vol read failed -> leave everything untouched");
             return 0;
         }
         if (pct == 0) {
-            pb2_logf("mixer: master=0%% (user muted via system) -> leave path untouched");
+            pb2_logf("mixer: speaker vol=0%% (user muted via system) -> leave path untouched");
             return 0;
         }
-        pb2_logf("mixer: master=%d%% (user volume, untouched)", pct);
+        pb2_logf("mixer: speaker vol=%d%% (user volume, untouched)", pct);
     }
 
-    /*
-     * 只在通路确实是 OFF 时才选通 SPK。
-     * 用 sget 先读，避免无谓地覆盖用户设置的 HP / BT / SPK_HP 等通路。
-     */
-    {
+    if (g_audio_cfg.has_playback_path == 1) {
         char cur[64];
         cur[0] = '\0';
         if (mixer_get(0, "Playback Path", cur, sizeof(cur)) == 0) {
@@ -656,7 +817,6 @@ int pb2_mixer_setup(void) {
                 pb2_logf("mixer: path=%s kept (user/system choice, not touching)", cur);
             }
         } else {
-            /* 读不到就保守不动 —— 宁可能不出声也不要覆盖用户设置 */
             pb2_logf("mixer: path read failed -> leave untouched");
         }
     }
@@ -681,40 +841,27 @@ int pb2_mixer_setup(void) {
  * 且完全不改变音量数值。这样 mute 与音量彻底解耦。
  */
 int pb2_mixer_mute(void) {
-    int ok;
+    int ok = 1;
     int r0 = PB2_RC_UNSET;
-    int r1 = PB2_RC_UNSET;
-    {
+    detect_speaker_audio_cfg();
+    if (g_audio_cfg.has_playback_path == 1) {
         char *argv0[] = {(char *)"/usr/bin/amixer", (char *)"-c", (char *)"0",
                          (char *)"sset", (char *)"Playback Path", (char *)"OFF", NULL};
         char *argv1[] = {(char *)"/bin/amixer", (char *)"-c", (char *)"0",
                          (char *)"sset", (char *)"Playback Path", (char *)"OFF", NULL};
         r0 = pb2_run(argv0, NULL, 0, 1500);
         if (r0 != 0) r0 = pb2_run(argv1, NULL, 0, 1500);
+        ok = (r0 == 0) ? 1 : 0;
     }
-    (void)r1;
-    ok = (r0 == 0) ? 1 : 0;
-    pb2_logf("mixer mute done ok=%d (path=%d, master untouched)", ok, r0);
+    pb2_logf("mixer mute done ok=%d (has_path=%d path=%d, vol untouched)", ok,
+             g_audio_cfg.has_playback_path, r0);
     return ok ? 0 : -1;
 }
 
-/*
- * 【OPEN 前的同步兜底】
- *
- * 历史：这里原本同步设 card1 Master=0（约 10ms），目的是在完整 mixer 跑到
- * 之前把增益压到 0，防止"起播那一刻漏声"。
- *
- * 【现在不需要了】因为 pb2_mixer_setup() 已经**不再碰 Master**，播放器全程
- * 不改变音量，也就不存在"增益被拉到 100% 需要紧急压回"的窗口。真正需要
- * 兜底的是路由（Playback Path 是 OFF 时没声），而那由 setup 在 worker tick
- * 里处理，且用户可感知的延迟只有几十毫秒，不影响正确性。
- *
- * 保留函数（供静音开关场景使用）：静音模式下确实要立刻断掉输出通路。
- * 注意这里也只切路由，不动 Master —— 与 pb2_mixer_mute() 保持一致。
- */
 int pb2_mixer_pre_mute(void) {
-    int rc;
-    {
+    int rc = 0;
+    detect_speaker_audio_cfg();
+    if (g_audio_cfg.has_playback_path == 1) {
         char *a0[] = {(char *)"/usr/bin/amixer", (char *)"-c", (char *)"0",
                       (char *)"sset", (char *)"Playback Path", (char *)"OFF", NULL};
         char *a1[] = {(char *)"/bin/amixer", (char *)"-c", (char *)"0",
@@ -722,7 +869,8 @@ int pb2_mixer_pre_mute(void) {
         rc = pb2_run(a0, NULL, 0, 1500);
         if (rc != 0) rc = pb2_run(a1, NULL, 0, 1500);
     }
-    pb2_logf("mixer: pre-mute at open (rc=%d, Playback Path=OFF, master untouched)", rc);
+    pb2_logf("mixer: pre-mute at open (rc=%d, has_path=%d, vol untouched)", rc,
+             g_audio_cfg.has_playback_path);
     return rc == 0 ? 0 : -1;
 }
 
@@ -737,22 +885,27 @@ int pb2_mixer_pre_mute(void) {
 int pb2_force_sound(void) {
     int fd;
     int pct;
-    int path_ok;
+    int path_ok = 1;
     int master_ok = 1;
 
     unlink(PB2_MUTE_FILE);
     fd = open(PB2_SOUND_FILE, O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
     if (fd >= 0) close(fd);
 
-    /* 不论之前是 OFF 还是别的通路，强制选通扬声器 */
-    path_ok = mixer_one(0, "Playback Path", "SPK", "'SPK'");
+    detect_speaker_audio_cfg();
+    if (g_audio_cfg.has_playback_path == 1) {
+        path_ok = mixer_one(0, "Playback Path", "SPK", "'SPK'");
+    }
 
-    pct = mixer_get_pct(1, "Master");
+    pct = spk_volume_read_pct();
     if (pct == 0) {
-        master_ok = mixer_one(1, "Master", "80%", "[80%]");
+        if (g_audio_cfg.spk_numid > 0) {
+            master_ok = mixer_cset_pct(g_audio_cfg.spk_card, g_audio_cfg.spk_numid, 80);
+        } else {
+            master_ok = mixer_one(g_audio_cfg.spk_card, g_audio_cfg.spk_ctl, "80%", "[80%]");
+        }
     } else if (pct < 0) {
-        /* 读不到 Master：保守不动，只打开通路 */
-        pb2_logf("force sound: master read failed -> leave volume untouched");
+        pb2_logf("force sound: speaker vol read failed -> leave volume untouched");
     }
     pb2_logf("force sound: rm %s, touch %s, path=%d(expect 'SPK'), master=%d%%%s, muted_now=%d src=%s",
              PB2_MUTE_FILE, PB2_SOUND_FILE, path_ok, pct,

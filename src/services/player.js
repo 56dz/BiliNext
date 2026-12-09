@@ -271,7 +271,7 @@ export function buildOpenArgs(opts) {
     Math.max(0, Math.round(o.durationMs || 0)),
     Math.max(1, Math.round(o.fps || 24)),
     o.audio === false ? 0 : 1,
-    o.transpose === 2 ? 2 : 1,
+    o.transpose === 0 ? 0 : o.transpose === 2 ? 2 : o.transpose === 3 ? 3 : 1,
     Math.round(rect.x),
     Math.round(rect.y),
     Math.round(rect.width),
@@ -335,7 +335,7 @@ export async function openSession(opts) {
   const rect = o.rect || null;
   if (!rect || !(rect.width > 0) || !(rect.height > 0)) return fail('PLAYER_BAD_RECT', '视频矩形未计算');
   // v1(player.c) 只按 argv[0..14] 取参，多出来的参数会被忽略，不影响回退路径。
-  const res = call('open', buildOpenArgs(o).concat(deviceArgs(o)));
+  const res = call('open', buildOpenArgs(o).concat(deviceArgs(o)).concat([intOr(o.logicalW, 0), intOr(o.logicalH, 0)]));
   if (res && res.ok === false && !res.code) res.code = 'PLAYER_OPEN_FAILED';
   return res;
 }

@@ -945,8 +945,6 @@
  * bands.video，中列宽按 16:9 反算、bands.video = 页高 − 字幕带）。这里只留
  * "最小可渲染"的兜底值，写死 469x240 那种旧数字会让人以为布局还是那套。 */
 .pvideo {
-  width: 469px;
-  height: 240px;
   flex-direction: column;
 }
 
@@ -996,37 +994,21 @@
 }
 
 .video-hole {
-  width: 469px;
-  height: 240px;
   background-color: rgba(0, 0, 0, 0);
 }
 
 .play-idle {
-  width: 469px;
-  height: 240px;
   justify-content: center;
   align-items: center;
 }
 
-/* 直播态：没有进度条，视频区吃掉下方 26px 撑满整个 469x266（用户反馈 m07570-3
- * 「直播界面不应该出现进度条」）。三条规则必须放在对应非 -live 规则**之后**：
- * falcon 的等价特异性下靠源码顺序决胜，写前面会被 .pvideo/.video-hole/.play-idle
- * 的 240px 覆盖回去。
- *
- * 注意这三条只决定 falcon 侧的占位几何（hole 挖孔区/点击热区）。
- * KMS 视频平面本身是硬件 overlay，尺寸由 native 的 render-rectangle 决定，
- * 对应的逻辑矩形在 screen.js 的 LIVE_VIDEO_AREA（266 高），两边必须一致，
- * 否则会出现「画面 266 高但下方 26px 点不动」或反过来的错位。 */
 .pvideo-live {
-  height: 266px;
 }
 
 .video-hole-live {
-  height: 266px;
 }
 
 .play-idle-live {
-  height: 266px;
 }
 
 .play-idle-text {
@@ -3606,12 +3588,10 @@
 }
 
 .nx-msg-dot {
-  position: absolute;
-  right: 0;
-  top: 0;
   width: 0.7292vw;
   height: 0.7292vw;
   border-radius: 0.3646vw;
+  margin-left: 0.4vw;
 }
 
 .nx-msg-info {

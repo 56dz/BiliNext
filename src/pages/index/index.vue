@@ -1,7 +1,7 @@
 <template>
   <!-- page-live 只在「视频像素真的在 fb 上」时启用透明背景（见 base.less 注释）；
        未起播/起播失败/已播完时必须用不透明底色，否则会把上一屏的 fb 残留像素透出来。 -->
-  <div :class="holeVisible && !upd.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible ? L.page : s2(L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
+  <div :class="holeVisible && !upd.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible ? (mode === 'play' ? L.playRoot : L.page) : s2(mode === 'play' ? L.playRoot : L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
     <!-- 零尺寸隐藏桥接组件：不设 src、不调 play()，仅在拉起系统播放器前调用 setAudioDeviceType()
          预设 libfalcon 进程级静态音频路由（VideoPlayer::_audioDeviceType / _blueMac）。 -->
     <video ref="sysAudioBridge" class="sys-audio-bridge"></video>
@@ -702,7 +702,7 @@
             <template v-if="ccLangOptions.length > 1">
               <div class="nx-set-card-row" :style="themeStyles.card" @click="onCcPickLang('')">
                 <text class="nx-set-title" :style="themeStyles.text">字幕语言 · 自动</text>
-                <text class="mine-value" :style="themeStyles.accentText">{{ cc.lan ? '' : '✓' }}</text>
+                <text class="mine-value" :style="themeStyles.accentText">{{ cc.lan ? '' : '已选' }}</text>
               </div>
               <div
                 v-for="o in ccLangOptions"
@@ -712,7 +712,7 @@
                 @click="onCcPickLang(o.lan)"
               >
                 <text class="nx-set-title" :style="themeStyles.text">{{ o.label }}</text>
-                <text class="mine-value" :style="themeStyles.accentText">{{ cc.lan === o.lan ? '✓' : (o.count > 1 ? o.count + ' 条' : '') }}</text>
+                <text class="mine-value" :style="themeStyles.accentText">{{ cc.lan === o.lan ? '已选' : (o.count > 1 ? o.count + ' 条' : '') }}</text>
               </div>
             </template>
             <div v-else class="nx-set-card-row" :style="themeStyles.card" @click="onCcLanTap">

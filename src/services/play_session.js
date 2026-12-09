@@ -653,6 +653,8 @@ export async function openVideo(ctx, item) {
     /* 【第二十六轮】全屏 cover 裁切量（普通态 0/0） */
     cropX: cropX,
     cropY: cropY,
+    logicalW: profile.logical ? profile.logical.width : 0,
+    logicalH: profile.logical ? profile.logical.height : 0,
     /* '' = 自动：已连蓝牙耳机走 bluealsa，否则内置扬声器（player.c 的 detect_bt_pcm） */
     audioDevice: '',
     userAgent: ctx.mediaUa,

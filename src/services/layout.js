@@ -83,6 +83,7 @@ export function cardWidth(contentWidth, cols) {
 export function buildLayout(width, height) {
   const W = Math.max(320, round(width) || BASE.width);
   const H = Math.max(120, round(height) || BASE.height);
+  const isPortrait = H > W;
 
   // ---------- 浏览态 ----------
   const contentW = W - NAV_WIDTH;
@@ -91,38 +92,39 @@ export function buildLayout(width, height) {
   const thumbH = Math.max(40, round((card * CARD_BASE_H) / CARD_BASE_W));
   const rowH = thumbH + 40; // 封面 + 标题两行 + 元信息（与 3.5.5 的卡片高度一致）
 
-  // ---------- 播放态三列 ----------
-  const left = round((213 * W) / BASE.width);
-  const rightMin = round((232 * W) / BASE.width);
-  /* 【3.5.12】中列宽度改成**按 16:9 反算**，不再是写死的 469 比例。
-   * 【3.5.32】进度条搬去左列后不再占中列一个像素 —— 中列整条高度都还给画面
-   * （videoH = H；3.5.12–3.5.31 期间它停在右列评论区顶部，同样不占中列）。
-   * 一个 16:9 片源要在一个「高 H 的盒子」里铺满，宽度必须正好 H*16/9：
-   *   比它窄 → 上下各留一条黑边；比它宽 → 左右各留一条黑边。
-   * 按 H 反算就没有黑边了。例：266 高 → 473（原来 469，两侧各 20px 黑边）；
-   * 280 高 → 498（X7 受右列下限约束收到 496）。
-   * 片源不是 16:9 时仍然走 fitLogicalRect 的 contain 信箱，属正常。 */
-  const midIdeal = round((H * 16) / 9);
-  const mid = clamp(midIdeal, 320, Math.max(320, W - left - rightMin));
-  const right = Math.max(0, W - left - mid);
-  /* 中列全高都是画面（进度条不在这一列了）。 */
-  const videoH = Math.max(80, H);
-  /* 侧边进度条已移除（仅保留视频下方弹出进度条），barH 恒为 0，高度还给信息卡。 */
-  const barH = 0;
-  /* 左列三段：信息卡 / 控制条（播放 ±10s 字幕 全屏）/ 三按钮。
-   * 控制条 34 是 5 个方块加 4 道间隙再上下各 2px（方块宽度改成 5 等分拉伸，
-   * 见 base.less .pctrl-btn）。它从信息卡里出（简介可滚动，压缩代价最小）。 */
-  const ctrlH = clamp(round((34 * H) / BASE.height), 28, 44);
-  /* 【3.5.32】左列现在是四段恒等 H：信息卡 + 进度条 + 控制条 + 三按钮。
-   * 三按钮段按 266 基准的 74 等比缩放（原来由 infoH 反算，现在 infoH 才是
-   * 被算的那个）。简介搬去右列后信息卡只剩「返回 / 标题 / 作者 / 提示」，
-   * 266 上让出 128 毫无压力；上下限保护小视口：btnsH ≥ 40、infoH ≥ 60。 */
-  const btnsH = clamp(round((74 * H) / BASE.height), 40, Math.max(40, H - ctrlH - barH - 60));
-  const infoH = Math.max(60, H - barH - ctrlH - btnsH);
-  const rightInputH = Math.max(18, round((26 * H) / BASE.height));
-  /* 【3.5.32】右列自顶向下只剩「页签 + 评论体 + 输入框」：进度条搬去左列后
-   * 那 30px 不再属于右列，整段还给评论体。 */
-  const rightBodyH = Math.max(60, H - rightInputH);
+  // ---------- 播放态 ----------
+  const sendW = W <= 820 ? 44 : SEND_W;
+  const backW = W <= 820 ? 36 : BACK_W;
+  let left, mid, right, videoH, barH, ctrlH, btnsH, infoH, rightInputH, rightBodyH, leftColH, rightColH;
+  if (isPortrait) {
+    left = W;
+    mid = W;
+    right = W;
+    videoH = Math.max(180, round((W * 9) / 16));
+    barH = 0;
+    ctrlH = 38;
+    btnsH = 56;
+    infoH = 148;
+    leftColH = infoH + ctrlH + btnsH;
+    rightInputH = 32;
+    rightColH = Math.max(220, H - videoH - leftColH);
+    rightBodyH = Math.max(160, rightColH - rightInputH);
+  } else {
+    left = W <= 820 ? round((172 * W) / 800) : round((213 * W) / BASE.width);
+    const rightMin = W <= 820 ? Math.max(210, round((210 * W) / 800)) : round((232 * W) / BASE.width);
+    const midIdeal = round((H * 16) / 9);
+    mid = clamp(midIdeal, 320, Math.max(320, W - left - rightMin));
+    right = Math.max(0, W - left - mid);
+    videoH = Math.max(80, H);
+    barH = 0;
+    ctrlH = clamp(round((34 * H) / BASE.height), 28, 44);
+    btnsH = clamp(round((74 * H) / BASE.height), 40, Math.max(40, H - ctrlH - barH - 60));
+    infoH = Math.max(60, H - barH - ctrlH - btnsH);
+    leftColH = H;
+    rightInputH = Math.max(18, round((26 * H) / BASE.height));
+    rightColH = H;
+    rightBodyH = Math.max(60, H - rightInputH);
+  }
 
   // ---------- 图文态 ----------
   const bodyW = W - ICON_BAR_WIDTH;
@@ -131,26 +133,31 @@ export function buildLayout(width, height) {
   const nextPad = 12;
   const nextGap = 8;
   const availW = Math.max(200, nextContentW - nextPad * 2);
-  const nextCols = clamp(Math.round((availW + nextGap) / (200 + nextGap)), 3, 8);
+  const nextCols = isPortrait
+    ? clamp(Math.round((availW + nextGap) / (155 + nextGap)), 2, 3)
+    : clamp(Math.round((availW + nextGap) / (200 + nextGap)), 3, 8);
   const nextCard = Math.max(100, Math.floor((availW - nextGap * nextCols - nextCols * 2 - 4) / nextCols));
   const nextThumbH = Math.max(60, round(nextCard * 0.46));
-  const artCardW = Math.max(180, Math.floor((availW - 10) / 2));
+  const artCardW = isPortrait ? Math.max(180, availW) : Math.max(180, Math.floor((availW - 10) / 2));
 
   // ---------- 图文详情新布局（68px nx-rail + 居中纸张卡 + 可选 274px 评论侧栏） ----------
-  const artCommentW = right;
+  const artCommentW = isPortrait ? Math.min(280, Math.round(W * 0.48)) : right;
   const artStageFullW = nextContentW;
-  const artStageSideW = Math.max(300, nextContentW - artCommentW);
+  const artStageSideW = Math.max(240, nextContentW - artCommentW);
   const artPaperFullW = Math.min(720, Math.max(260, artStageFullW - 32));
-  const artPaperSideW = Math.max(260, artStageSideW - 24);
+  const artPaperSideW = Math.max(220, artStageSideW - 24);
 
-  const mineAvailW = Math.max(200, nextContentW - 252 - 10 - 24 - 24);
-  const mineCols = clamp(Math.round((mineAvailW + nextGap) / (175 + nextGap)), 2, 5);
+  const mineAvailW = isPortrait
+    ? Math.max(200, availW - 16)
+    : Math.max(200, nextContentW - 252 - 10 - 24 - 24);
+  const mineCols = isPortrait ? 2 : clamp(Math.round((mineAvailW + nextGap) / (175 + nextGap)), 2, 5);
   const mineCard = Math.max(100, Math.floor((mineAvailW - nextGap * mineCols - mineCols * 2 - 4) / mineCols));
   const mineThumbH = Math.max(54, round(mineCard * 0.44));
 
   return {
     width: W,
     height: H,
+    isPortrait: isPortrait,
     nav: NAV_WIDTH,
     navNext: NAV_WIDTH_NEXT,
     iconBar: ICON_BAR_WIDTH,
@@ -194,7 +201,11 @@ export function buildLayout(width, height) {
       infoH: infoH,
       btnsH: btnsH,
       rightBodyH: rightBodyH,
-      rightInputH: rightInputH
+      rightInputH: rightInputH,
+      leftColH: leftColH,
+      rightColH: rightColH,
+      sendW: sendW,
+      backW: backW
     },
     article: {
       bodyW: bodyW,
@@ -291,18 +302,19 @@ export function layoutStyles(L) {
     wide: { width: px(Math.max(200, L.content.width - 20)) },
     grid: { width: px(L.grid.width) },
     card: { width: px(L.grid.card) },
-    playLeft: { width: px(L.play.left), height: px(L.height) },
+    playRoot: { width: px(L.width), height: px(L.height), flexDirection: L.isPortrait ? 'column' : 'row' },
+    playLeft: { width: px(L.play.left), height: px(L.play.leftColH || L.height) },
     playInfo: { width: px(L.play.left), height: px(L.play.infoH) },
     playCtrl: { width: px(L.play.left), height: px(L.play.ctrlH) },
     playBtns: { width: px(L.play.left), height: px(L.play.btnsH) },
-    playMid: { width: px(L.play.mid), height: px(L.height) },
+    playMid: { width: px(L.play.mid), height: px(L.isPortrait ? L.play.videoH : L.height) },
     video: { width: px(L.play.videoW), height: px(L.play.videoH) },
-    videoLive: { width: px(L.play.videoW), height: px(L.height) },
+    videoLive: { width: px(L.play.videoW), height: px(L.isPortrait ? L.play.videoH : L.height) },
     seek: { width: px(L.play.videoW), height: px(L.play.seekH) },
     /* 【3.5.32】左列常驻进度条（时间 / 轨道 / 时间），宽度 = 左列宽 */
     playBar: { width: px(L.play.left), height: px(L.play.barH) },
     seekTrack: { width: px(L.play.seekTrackW) },
-    playRight: { width: px(L.play.right), height: px(L.height) },
+    playRight: { width: px(L.play.right), height: px(L.play.rightColH || L.height) },
     rightBody: { width: px(L.play.right), height: px(L.play.rightBodyH) },
     rightInput: { width: px(L.play.right), height: px(L.play.rightInputH) },
     /* 【3.5.36】右列子块一律按真实右列宽下发。
@@ -310,13 +322,13 @@ export function layoutStyles(L) {
      * 输入框 191 + 发送 57 + 间距 ≈ 271 → 发送键整个落在屏幕外，点不到。 */
     rightInner: { width: px(Math.max(120, L.play.right - 16)) },
     rightScroll: { width: px(L.play.right) },
-    pinBox: { width: px(Math.max(80, L.play.right - 16 - SEND_W - 6)), height: px(Math.max(18, L.play.rightInputH - 4)) },
-    pinText: { width: px(Math.max(60, L.play.right - 16 - SEND_W - 6 - 14)) },
-    pinSend: { width: px(SEND_W), height: px(Math.max(18, L.play.rightInputH - 4)) },
+    pinBox: { width: px(Math.max(80, L.play.right - 16 - (L.play.sendW || SEND_W) - 6)), height: px(Math.max(18, L.play.rightInputH - 4)) },
+    pinText: { width: px(Math.max(60, L.play.right - 16 - (L.play.sendW || SEND_W) - 6 - 14)) },
+    pinSend: { width: px(L.play.sendW || SEND_W), height: px(Math.max(18, L.play.rightInputH - 4)) },
     /* 左列返回键：放大到 44x30（原 29x25，用户反馈太小） */
-    pback: { width: px(BACK_W), height: px(BACK_H) },
+    pback: { width: px(L.play.backW || BACK_W), height: px(BACK_H) },
     leftInner: { width: px(Math.max(120, L.play.left - 20)) },
-    leftUp: { width: px(Math.max(60, L.play.left - 20 - BACK_W - 8)) },
+    leftUp: { width: px(Math.max(60, L.play.left - 20 - (L.play.backW || BACK_W) - 8)) },
     /* 【3.6.5】评论卡片行：卡片 = 右列 - 16（左右各 8，与下方输入行同边距，
      * 卡片右缘正好对齐「发送」键右缘）；卡片内左右 padding 各 8。
      * 昵称给定宽，时间贴右 —— falcon 不认 margin-left:auto，以前时间被挤出卡片。 */

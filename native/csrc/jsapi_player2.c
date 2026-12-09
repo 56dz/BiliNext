@@ -329,6 +329,10 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     req->cropY = (argc >= 22) ? (int)arg_int(ctx, argc, argv, 21, 0) : 0;
     if (req->cropX < 0 || req->cropX > 2048) req->cropX = 0;
     if (req->cropY < 0 || req->cropY > 2048) req->cropY = 0;
+    req->logicalW = (argc >= 23) ? (int)arg_int(ctx, argc, argv, 22, 0) : 0;
+    req->logicalH = (argc >= 24) ? (int)arg_int(ctx, argc, argv, 23, 0) : 0;
+    if (req->logicalW < 0 || req->logicalW > 4096) req->logicalW = 0;
+    if (req->logicalH < 0 || req->logicalH > 4096) req->logicalH = 0;
 
     JS_FreeCString(ctx, input);
     if (audio_dev) JS_FreeCString(ctx, audio_dev);
@@ -541,7 +545,9 @@ static JSValue js_install_amr(JSContext *ctx, JSValueConst this_val, int argc, J
 
     char *argv2[4];
     char out[512];
-    argv2[0] = (char *)"/bin/miniapp_cli";
+    const char *cli_bin = (access("/bin/miniapp_cli", X_OK) == 0) ? "/bin/miniapp_cli"
+                                                                 : "/usr/bin/miniapp_cli";
+    argv2[0] = (char *)cli_bin;
     argv2[1] = (char *)"install";
     argv2[2] = (char *)path;
     argv2[3] = NULL;
@@ -819,6 +825,7 @@ static JSValue js_info(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     /* 真正生效的渲染矩形 "<x,y,w,h>"（面板坐标，已含 panelOffset） */
     mk_str(ctx, "rect", pb2_session_rect(), res);
     mk_bool(ctx, "logOn", pb2_log_on(), res);
+    mk_bool(ctx, "hasFlvDemux", pb2_session_has_flvdemux(), res);
     mk_int(ctx, "rssKb", (long long)pb2_rss_kb(), res);
     return res;
 }

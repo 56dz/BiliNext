@@ -128,6 +128,8 @@ typedef struct {
      */
     int cropX;
     int cropY;
+    int logicalW;
+    int logicalH;
 } pb2_open_req_t;
 
 void pb2_open_req_free(pb2_open_req_t *req);
@@ -174,6 +176,8 @@ int pb2_session_buf_scale(void);
 int pb2_session_audio_off(void);
 /* 1 = 本次会话使用 waylandsink（UI 层可盖在画面上，弹幕由 UI 渲染） */
 int pb2_session_use_wayland(void);
+/* 1 = GStreamer 存在 flvdemux 插件 */
+int pb2_session_has_flvdemux(void);
 
 /*
  * gst 版本字符串（如 "GStreamer 1.22.0"）。gst_init 之前调用返回 NULL。

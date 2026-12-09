@@ -7706,6 +7706,48 @@ async function main() {
     assert.ok(signedQ.includes('w_rid=') && signedQ.includes('wts='), 'fetchDanmuInfo 须由 imgKey/subKey 派生 mixinKey 并生成 w_rid');
   });
 
+  await test('multi_device_profiles_and_portrait_layout', async () => {
+    const dp = await import('../src/services/device_profile.js');
+    const sc = await import('../src/services/screen.js');
+    const ly = await import('../src/services/layout.js');
+    const pl = await import('../src/services/player.js');
+
+    const sx = dp.buildProfile({ env: { width: 568, height: 1210, model: 'YDPX7-7' } });
+    assert.strictEqual(sx.name, 'spacex');
+    assert.strictEqual(sx.isPortrait, true);
+    assert.strictEqual(sx.logical.width, 568);
+    assert.strictEqual(sx.logical.height, 1210);
+    assert.strictEqual(sx.direction, 180);
+    assert.strictEqual(sx.transpose, 0);
+    assert.strictEqual(sx.layout.isPortrait, true);
+    assert.strictEqual(sx.layout.play.videoW, 568);
+    assert.strictEqual(sx.layout.play.videoH, 320);
+
+    const x7 = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPX7-1' } });
+    assert.strictEqual(x7.name, 'x7');
+    assert.strictEqual(x7.planeId, -1, 'X7 不应沿用 X6 Pro 硬编码 planeId=76');
+    assert.strictEqual(x7.swScale, 2);
+
+    const x3s = dp.buildProfile({ env: { width: 800, height: 254, model: 'YDPX3S' } });
+    assert.strictEqual(x3s.name, 'x3s');
+    assert.ok(x3s.layout.play.right >= 210, 'X3S 800x254 右栏须 >= 210px');
+
+    const p5 = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPP5-1' } });
+    assert.strictEqual(p5.name, 'p5');
+    assert.strictEqual(p5.planeId, -1);
+
+    const r180 = sc.logicalRectToPhysicalRect({ x: 0, y: 0, width: 568, height: 320 }, { width: 568, height: 1210 }, { width: 568, height: 1210 }, 180);
+    assert.deepStrictEqual(r180, { x: 0, y: 0, width: 568, height: 320 });
+
+    const args0 = pl.buildOpenArgs({ input: 'http://x', transpose: 0, rect: { x: 0, y: 0, width: 568, height: 320 } });
+    assert.strictEqual(args0[5], 0, 'transpose=0 须透传');
+    const args3 = pl.buildOpenArgs({ input: 'http://x', transpose: 3, rect: { x: 0, y: 0, width: 568, height: 320 } });
+    assert.strictEqual(args3[5], 3, 'transpose=3 须透传');
+
+    const layX3S = ly.buildLayout(800, 254);
+    assert.ok(layX3S.play.right >= 210);
+  });
+
 }
 
 main().then(
