@@ -153,7 +153,8 @@ function clampInt(v, fallback, lo, hi) {
 // 安全读取运行时环境。Node 单测 / 浏览器预览里没有 $falcon，不能抛。
 export function readFalconEnv() {
   try {
-    const e = typeof $falcon !== 'undefined' && $falcon.env ? $falcon.env : null;
+    const f = typeof $falcon !== 'undefined' && $falcon && typeof $falcon === 'object' ? $falcon : null;
+    const e = f && f.env && typeof f.env === 'object' ? f.env : null;
     if (!e) return null;
     const w = Math.round(num(e.deviceWidth, 0));
     const h = Math.round(num(e.deviceHeight, 0));
@@ -539,12 +540,66 @@ async function readOverride() {
   }
 }
 
+async function readSysCfgFallback() {
+  try {
+    const fsMod = await import('fs');
+    const fs = (fsMod && (fsMod.default || fsMod)) || null;
+    if (!fs || typeof fs.readFileSync !== 'function') return null;
+    let width = 0;
+    let height = 0;
+    let model = '';
+    try {
+      const raw = fs.readFileSync('/etc/miniapp/resources/cfg.json', 'utf8');
+      if (raw && typeof raw === 'string') {
+        const j = JSON.parse(raw);
+        const scr = j && j.screen && typeof j.screen === 'object' ? j.screen : null;
+        if (scr) {
+          width = Math.round(num(scr.width, 0));
+          height = Math.round(num(scr.height, 0));
+        }
+      }
+    } catch (e1) {
+      /* 忽略 */
+    }
+    try {
+      const m = fs.readFileSync('/proc/device-tree/model', 'utf8');
+      if (m && typeof m === 'string') {
+        model = m.replace(/\0/g, '').trim();
+      }
+    } catch (e2) {
+      /* 忽略 */
+    }
+    if (width > 0 || height > 0 || model) {
+      return { width: width, height: height, model: model };
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
 // 幂等预热：created() 里调一次，播放热路径再 await 也只是拿同一个 Promise。
 export function ensureProfile() {
   if (!loading) {
     loading = readOverride()
-      .then((ov) => {
-        cached = buildProfile({ env: readFalconEnv(), override: ov });
+      .then(async (ov) => {
+        let env = readFalconEnv();
+        const envW = env && env.width ? env.width : 0;
+        const envH = env && env.height ? env.height : 0;
+        const envOk = (envW >= 600 && envH > 0 && envW / envH >= 2.2) ||
+          (envW >= 500 && envH >= 1000 && envH / envW >= 1.5);
+        if (!envOk || !(env && env.model)) {
+          const sys = await readSysCfgFallback();
+          if (sys) {
+            env = {
+              width: envOk ? envW : (sys.width || envW),
+              height: envOk ? envH : (sys.height || envH),
+              model: (env && env.model) || sys.model || '',
+              platform: (env && env.platform) || ''
+            };
+          }
+        }
+        cached = buildProfile({ env: env, override: ov });
         logWarn('[device] ' + describeProfile(cached));
         return cached;
       })

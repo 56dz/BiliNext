@@ -7780,6 +7780,22 @@ async function main() {
 
     const layX3S = ly.buildLayout(800, 254);
     assert.ok(layX3S.play.right >= 210);
+
+    const x3sCfg = dp.buildProfile({ env: { width: 800, height: 254, model: '' } });
+    assert.strictEqual(x3sCfg.name, 'x3s', '800x254 cfg.json 兜底须命中 x3s');
+    assert.strictEqual(x3sCfg.panelXOffset, 113, 'X3S panelXOffset 须为 113');
+    assert.strictEqual(x3sCfg.planeId, -1);
+    assert.strictEqual(x3sCfg.barOverlay, true);
+
+    const fs = require('fs');
+    const path = require('path');
+    const inputSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'input.js'), 'utf8');
+    assert.ok(!/^\s*import\s+[^;]*from\s+['"]global['"]/m.test(inputSrc), 'input.js 严禁顶层静态 import global');
+    const inp = await import('../src/services/input.js');
+    const sess = new inp.InputSession();
+    const res = await sess.open({ value: '' });
+    assert.strictEqual(res.confirmed, false);
+    assert.ok(typeof res.error === 'string' && res.error.length > 0, '缺少 global 时 InputSession.open 须优雅降级');
   });
 
 }

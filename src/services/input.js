@@ -1,16 +1,11 @@
 // 系统输入法会话（搜索关键词输入用）
 //
-// 移植自已验证的 textEdit 实现（能可靠拉起系统输入法、支持中文、多形态回调兼容）：
-//   import globalModule from 'global'         ← 运行时原生模块（构建器会提示"原生模块请忽略"）
-//   new globalModule.Global()
-//   startTextEdit(JSON字符串{ text, placeholder, maxlength, autofocus }) → uuid（同步）
-//   完成回调双通道：module.textEditFinished.on / $falcon.on('textEditFinished')
-//   真机实测第二参数形如 {"text":"…","cursorIndex":N,"editConfirmed":true}
+// 按需动态加载 'global'（部分固件如 Space X OS 5.14.2 未内置 global 模块，
+// 静态顶层 import 会导致首页模块解析直接报错黑屏）。
 // 契约：open(options) → Promise<{confirmed, text, error?}>；uuid 不匹配的回调忽略；
 //       90s 看门狗防永久等待；dispose() 成对清理（页面 onUnload 调用）。
 //
 // 日志卫生：只记录文本长度，不记录输入内容。
-import globalModule from 'global';
 
 function inLog(msg) {
   try {
@@ -45,9 +40,14 @@ export class InputSession {
     this.watchdog = 0;
   }
 
-  _ensureManager() {
+  async _ensureManager() {
     if (!this.manager) {
-      this.manager = new globalModule.Global();
+      const mod = await import('global');
+      const g = (mod && (mod.default || mod)) || null;
+      if (!g || typeof g.Global !== 'function') {
+        throw new Error('global.Global unavailable');
+      }
+      this.manager = new g.Global();
       inLog('Global 就绪');
     }
     return this.manager;
@@ -213,18 +213,20 @@ export class InputSession {
   }
 
   // options: { value, placeholder, maxlength } → Promise<{confirmed, text, error?}>
-  open(options) {
+  async open(options) {
     const opts = options || {};
     const self = this;
+    let m;
+    try {
+      m = await this._ensureManager();
+    } catch (e) {
+      inLog('Global 创建失败: ' + (e && e.message));
+      return { confirmed: false, text: '', error: '当前系统暂不支持系统输入法' };
+    }
+    if (!m) {
+      return { confirmed: false, text: '', error: '当前系统暂不支持系统输入法' };
+    }
     return new Promise((resolve) => {
-      let m;
-      try {
-        m = this._ensureManager();
-      } catch (e) {
-        inLog('Global 创建失败: ' + (e && e.message));
-        resolve({ confirmed: false, text: '', error: 'IM_UNAVAILABLE' });
-        return;
-      }
       // 关旧会话（resolve 掉挂起的）
       if (this.uuid && this.manager) {
         try {
