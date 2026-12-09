@@ -1,7 +1,7 @@
 <template>
   <!-- page-live 只在「视频像素真的在 fb 上」时启用透明背景（见 base.less 注释）；
        未起播/起播失败/已播完时必须用不透明底色，否则会把上一屏的 fb 残留像素透出来。 -->
-  <div :class="holeVisible && !upd.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible ? L.page : s2(L.page, themeStyles.page)">
+  <div :class="holeVisible && !upd.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible ? L.page : s2(L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
     <!-- 零尺寸隐藏桥接组件：不设 src、不调 play()，仅在拉起系统播放器前调用 setAudioDeviceType()
          预设 libfalcon 进程级静态音频路由（VideoPlayer::_audioDeviceType / _blueMac）。 -->
     <video ref="sysAudioBridge" class="sys-audio-bridge"></video>
@@ -76,7 +76,7 @@
     <!-- 正常视图整体包一层：让「整页替换」只改这一处 v-else，
          不必给下面 10 个顶层子节点各加一个 !upd.visible（漏一个就会和弹窗叠加）。 -->
     <div v-else class="page-body" :style="L.body">
-    <!-- BiliNext 68px 磨砂玻璃左导航轨 -->
+    <!-- BiliNext 68px 磨砂左导航轨 -->
     <div v-if="mode === 'browse'" class="nx-rail" :style="s2(L.navNext, themeStyles.rail)">
       <image class="nx-rail-logo" :src="ic.logo" :width="28" :height="28"></image>
       <div class="nx-rail-tabs">
@@ -84,12 +84,13 @@
           v-for="t in tabs"
           :key="t.id"
           class="nx-tab"
-          :style="tab === t.id ? themeStyles.accentBox : {}"
+          :style="tab === t.id ? themeStyles.tabActive : {}"
           @click="selectTab(t.id)"
         >
-          <div v-if="tab === t.id" class="nx-tab-bar" :style="themeStyles.accentBg"></div>
-          <div v-if="t.id === 'msg' && msgUnreadTotal > 0" class="nx-tab-dot" :style="themeStyles.accentBg"></div>
-          <image class="nx-tab-ico" :src="tabIcon(t.id, tab === t.id)" :width="15" :height="15"></image>
+          <div class="nx-tab-ico-row">
+            <image class="nx-tab-ico" :src="tabIcon(t.id, tab === t.id)" :width="15" :height="15"></image>
+            <div v-if="t.id === 'msg' && msgUnreadTotal > 0" class="nx-tab-badge" :style="themeStyles.accentBg"></div>
+          </div>
           <text class="nx-tab-label" :style="tab === t.id ? s2(themeStyles.accentText, { fontWeight: '600' }) : themeStyles.textDim">{{ t.label }}</text>
         </div>
       </div>
@@ -99,7 +100,7 @@
          【3.5.6 第二十一轮】全屏时**整列保留原宽度**，只把内容换成纯黑占位。
          不能 v-if 掉这一列：它一旦消失，中列会左移，视频洞的位置就变了 ——
          而 KMS 平面按固定矩形出画，洞和画面对不上就是"画面跑到左边"。 -->
-    <div v-if="mode === 'play'" class="pleft" :style="s2(L.playLeft, themeStyles.playPanel)">
+    <div v-if="mode === 'play'" class="pleft" :style="s2(L.playLeft, s2(themeStyles.playPanel, { opacity: playSideOpacity }))">
       <!-- 【3.5.13】沉浸占位：单击画面隐藏左右侧栏时，这一列换成同宽同高的
            纯黑。**必须继续占着像素**，不能 v-if 掉：它一旦消失，中列会左移，
            而 KMS 平面按固定矩形出画，洞和画面对不上就是"画面跑到左边"。
@@ -120,17 +121,17 @@
             <image class="pback-icon" :src="ic.back" :width="24" :height="24"></image>
           </div>
           <div class="psys-btn" :style="themeStyles.playPill" @click="onOpenInSystemPlayer">
-            <text class="psys-btn-t" :style="themeStyles.text" @click="onOpenInSystemPlayer">系统播放</text>
+            <text class="psys-btn-t" :style="themeStyles.playText" @click="onOpenInSystemPlayer">系统播放</text>
           </div>
         </div>
-        <text class="ptitle" :style="themeStyles.text">{{ infoTitle }}</text>
+        <text class="ptitle" :style="themeStyles.playText">{{ infoTitle }}</text>
         <!-- 【3.5.32】作者行：头像 + 昵称 + 发布时间（用户 m02401-3 / m02342-3）。
              pubdate 来自 view 接口（client.fetchView 已透出），时间格式复用
              history 那套「同天 HH:MM / 昨天 / MM-DD」，和播放历史一个口径。
              点击头像或昵称进入作者主页（falcon 点击不一定冒泡，父子均绑 @click）。 -->
         <div class="pup-row" @click="openSpaceFromPlay">
           <image v-if="infoFace" class="pup-face" :src="infoFace" :width="26" :height="26" @click="openSpaceFromPlay"></image>
-          <text class="pup" :style="themeStyles.textDim" @click="openSpaceFromPlay">{{ infoUpLine }}</text>
+          <text class="pup" :style="themeStyles.playUpText" @click="openSpaceFromPlay">{{ infoUpLine }}</text>
         </div>
         <!-- 【3.5.32】简介搬到右列评论区上方（用户 m02342-2），左列不再渲染。
              这里只剩「返回 / 标题 / 作者+时间 / 提示」，infoH 因此从 158 降到 128
@@ -142,38 +143,7 @@
              所以提示落在左列信息卡最下面一行：播放态（holeVisible）同样看得见。
              这一行**恒定渲染**（无提示时是空串），不改几何尺寸，避免提示出现/消失时布局抖动；
              代价是简介从 7 行缩到 5 行（192px 高度是固定预算，见 base.less .pleft-info）。 -->
-        <text class="pnote" :style="themeStyles.textDim">{{ pnoteText }}</text>
-      </div>
-      <!-- 【3.5.32】进度条搬到左列（用户 m02342-1：「把进度条移动到左侧的
-           "暂停/开始"、"+-10"、"字幕"的上方」）。3.5.12~3.5.31 它住在右列
-           评论区顶部，现在跟着控制条一起挪进左列：信息卡下方、控制条上方。
-           类名仍叫 .pright-bar（历史名，底色与右列一致），宽高走 rightBarStyle
-           （= L.playBar，宽度已是左列宽），轨道宽走 barSlots（= seekMetrics(左列宽)）。
-           直播态不渲染（没有 seek 语义，与控制条一致）。 -->
-      <div v-if="!isLivePlay" class="pright-bar" :style="s2(rightBarStyle, themeStyles.playPanel)">
-        <text class="cb-time cb-time-lead" :style="themeStyles.accentText">{{ playCurText }}</text>
-        <!-- 原生 seekbar（libfalcon 的 JQuick::WXExternalSlider）:min/max/step/value
-             与三个颜色、trackSize/handleSize 全是原生属性，拖动由 C++ 直接消费触摸
-             事件并逐帧重绘，JS 只在 changing（拖动中）与 change（松手）里收
-             0..seekBarMax 的整数。换掉 DOM 版的原因见 onSeekChanging 上方注释：
-             falcon 的 touchmove 在快滑时丢事件，手指和滑块对不上。 -->
-        <seekbar
-          class="cb-seek"
-          :style="trackStyle"
-          :min="0"
-          :max="seekBarMax"
-          :step="1"
-          :value="seekBarValue"
-          :activeColor="seekActiveColor"
-          :backgroundColor="seekTrackColor"
-          :handleColor="seekHandleColor"
-          :handleInnerColor="seekActiveColor"
-          :trackSize="seekTrackPx"
-          :handleSize="seekHandlePx"
-          @changing="onSeekChanging"
-          @change="onSeekChange"
-        ></seekbar>
-        <text class="cb-time" :style="themeStyles.textDim">{{ playDurText }}</text>
+        <text class="pnote" :style="themeStyles.playTextDim">{{ pnoteText }}</text>
       </div>
       <!-- 【3.5.11】左列控制条：播放 / -10s / +10s / 字幕。
            用户要求「暂停、+-10、字幕、全屏移动到点赞投币收藏上方，简介下方」，
@@ -193,30 +163,30 @@
           <image class="pctrl-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="16" :height="16"></image>
         </div>
         <div class="pctrl-btn" :style="themeStyles.playPill" @click="onSeekStep(-10000)">
-          <text class="pctrl-t" :style="themeStyles.text">-10s</text>
+          <text class="pctrl-t" :style="themeStyles.playText">-10s</text>
         </div>
         <div class="pctrl-btn" :style="themeStyles.playPill" @click="onSeekStep(10000)">
-          <text class="pctrl-t" :style="themeStyles.text">+10s</text>
+          <text class="pctrl-t" :style="themeStyles.playText">+10s</text>
         </div>
         <div v-if="ccHasTracks" class="pctrl-btn" :style="cc.on ? themeStyles.accentBox : themeStyles.playPill" @click="onCcToggle">
-          <text :class="cc.on ? 'pctrl-t pctrl-t-on' : 'pctrl-t'" :style="cc.on ? themeStyles.accentText : themeStyles.text">字幕</text>
+          <text :class="cc.on ? 'pctrl-t pctrl-t-on' : 'pctrl-t'" :style="cc.on ? themeStyles.accentText : themeStyles.playText">字幕</text>
         </div>
         <div class="pctrl-btn" :style="dm.mode !== 'off' ? themeStyles.accentBox : themeStyles.playPill" @click="onDmToggle">
-          <text :class="dm.mode === 'off' ? 'pctrl-t' : 'pctrl-t pctrl-t-on'" :style="dm.mode !== 'off' ? themeStyles.accentText : themeStyles.text">{{ dmBtnText }}</text>
+          <text :class="dm.mode === 'off' ? 'pctrl-t' : 'pctrl-t pctrl-t-on'" :style="dm.mode !== 'off' ? themeStyles.accentText : themeStyles.playText">{{ dmBtnText }}</text>
         </div>
       </div>
       <div v-if="!isLivePlay" class="pleft-btns" :style="s2(L.playBtns, themeStyles.playPanel)">
         <div class="pbtn" :style="act.like ? themeStyles.accentBox : themeStyles.playPill" @click="onToggleLike">
           <image class="pbtn-icon" :src="act.like ? ic.likeOn : ic.like" :width="26" :height="26"></image>
-          <text :class="act.like ? 'pbtn-count-on' : 'pbtn-count'" :style="act.like ? themeStyles.accentText : themeStyles.textDim">{{ formatCount(act.likeCount) }}</text>
+          <text :class="act.like ? 'pbtn-count-on' : 'pbtn-count'" :style="act.like ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(act.likeCount) }}</text>
         </div>
         <div class="pbtn" :style="act.coin ? themeStyles.accentBox : themeStyles.playPill" @click="onAddCoin">
           <image class="pbtn-icon" :src="act.coin ? ic.coinOn : ic.coin" :width="26" :height="26"></image>
-          <text :class="act.coin ? 'pbtn-count-on' : 'pbtn-count'" :style="act.coin ? themeStyles.accentText : themeStyles.textDim">{{ formatCount(act.coinCount) }}</text>
+          <text :class="act.coin ? 'pbtn-count-on' : 'pbtn-count'" :style="act.coin ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(act.coinCount) }}</text>
         </div>
         <div class="pbtn" :style="act.fav ? themeStyles.accentBox : themeStyles.playPill" @click="openFavOverlay">
           <image class="pbtn-icon" :src="act.fav ? ic.starOn : ic.star" :width="26" :height="26"></image>
-          <text :class="act.fav ? 'pbtn-count-on' : 'pbtn-count'" :style="act.fav ? themeStyles.accentText : themeStyles.textDim">{{ formatCount(act.favCount) }}</text>
+          <text :class="act.fav ? 'pbtn-count-on' : 'pbtn-count'" :style="act.fav ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(act.favCount) }}</text>
         </div>
       </div>
       </template>
@@ -242,9 +212,10 @@
     <div v-if="mode === 'space'" class="nx-rail" :style="s2(L.navNext, themeStyles.rail)">
       <image class="nx-rail-logo" :src="ic.logo" :width="28" :height="28"></image>
       <div class="nx-rail-tabs">
-        <div class="nx-tab" :style="themeStyles.accentBox" @click="onBackSpace">
-          <div class="nx-tab-bar" :style="themeStyles.accentBg"></div>
-          <image class="nx-tab-ico" :src="ic.back" :width="15" :height="15"></image>
+        <div class="nx-tab" :style="themeStyles.tabActive" @click="onBackSpace">
+          <div class="nx-tab-ico-row">
+            <image class="nx-tab-ico" :src="ic.back" :width="15" :height="15"></image>
+          </div>
           <text class="nx-tab-label" :style="s2(themeStyles.accentText, { fontWeight: '600' })">返回</text>
         </div>
       </div>
@@ -258,9 +229,9 @@
           <div class="nx-search-pill" :style="themeStyles.card" @click="onOpenInput">
             <text class="nx-search-ico" :style="themeStyles.accentText">●</text>
             <text class="nx-search-kw" :style="keyword ? themeStyles.text : themeStyles.textDim">{{ keyword || '搜索视频、UP主或图文（点击输入）' }}</text>
-            <div v-if="keyword" class="nx-search-clear" :style="themeStyles.pill" @click.stop="clearSearch">
-              <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
-            </div>
+          </div>
+          <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
+            <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
           </div>
           <div class="nx-seg-wrap" :style="themeStyles.card">
             <div
@@ -273,9 +244,12 @@
               <text class="nx-seg-t" :style="searchType === st.id ? s2(themeStyles.accentText, { fontWeight: '600' }) : themeStyles.textDim">{{ st.label }}</text>
             </div>
           </div>
+          <div class="nx-refresh-btn" :style="themeStyles.card" @click="keyword ? runSearch(keyword) : onRefreshTab()">
+            <text class="nx-refresh-t" :style="themeStyles.accentText">{{ loading ? '刷新中' : '刷新' }}</text>
+          </div>
         </div>
 
-        <scroller class="nx-scroll" :style="L.wideNext">
+        <scroller ref="homeScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @loadmore="onHomeLoadMore" @scrolltolower="onHomeLoadMore">
           <div v-if="searchType === 'article'" class="nx-art-list">
             <div v-for="it in homeDisplayItems" :key="it.key || it.id" class="nx-art-card" :style="s2(L.wideNext, themeStyles.card)" @click="openArticle(it)">
               <div class="nx-art-info">
@@ -294,8 +268,8 @@
                 <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
                 <div class="nx-card4-row">
                   <text class="nx-card4-meta" :style="themeStyles.textDim">{{ it.kind === 'live' ? (it.up + (it.online ? ' · 人气 ' + formatCount(it.online) : '')) : vmeta(it) }}</text>
-                  <div v-if="it.duration" class="nx-dur-pill">
-                    <text class="nx-dur-t">{{ it.duration }}</text>
+                  <div v-if="it.duration" class="nx-dur-pill" :style="themeStyles.pill">
+                    <text class="nx-dur-t" :style="themeStyles.textDim">{{ it.duration }}</text>
                   </div>
                 </div>
               </div>
@@ -304,10 +278,7 @@
 
           <div v-if="homeDisplayItems.length" class="more-row" :style="L.wideNext">
             <div class="more-half" :style="themeStyles.card" @click="keyword ? runSearch(keyword) : onRefreshTab()">
-              <text class="more-text" :style="themeStyles.accentText">刷新</text>
-            </div>
-            <div class="more-half" :style="themeStyles.card" @click="keyword ? loadMoreSearch() : loadMoreFromHot()">
-              <text class="more-text" :style="themeStyles.accentText">{{ moreBtnText }}</text>
+              <text class="more-text" :style="themeStyles.accentText">{{ loading ? '加载中…' : '刷新' }}</text>
             </div>
           </div>
           <div v-if="!homeDisplayItems.length && !loading && searchType !== 'video' && !keyword && searchHistory.length" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
@@ -332,39 +303,61 @@
         </scroller>
       </div>
 
-      <!-- 热门榜：全高 4列磨砂网格 + 排名徽标 -->
-      <scroller v-else-if="tab === 'hot'" class="nx-home-wrap" :style="L.contentNext">
-        <div class="nx-grid4" :style="L.gridNext">
-          <div v-for="(it, idx) in hotItems" :key="it.bvid" class="nx-card4" :style="s2(L.cardNext, themeStyles.card)" @click="onPlayItem(it)">
-            <image class="nx-thumb4" :src="it.cover" :width="L.numNext.card" :height="L.numNext.thumbH" :style="L.thumbNext"></image>
-            <div class="nx-card4-body" :style="L.vinfoNext">
-              <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
-              <div class="nx-card4-row">
-                <div class="nx-card4-left">
-                  <div class="nx-rank-pill" :style="idx === 0 ? themeStyles.accentBox : themeStyles.pill">
-                    <text class="nx-rank-t" :style="idx === 0 ? themeStyles.accentText : (idx === 1 ? { color: '#F59E0B' } : (idx === 2 ? { color: '#38BDF8' } : themeStyles.textDim))">{{ idx < 9 ? '0' + (idx + 1) : String(idx + 1) }}</text>
+      <!-- 热门榜：顶部搜索栏 + 4列磨砂网格 + 排名徽标 -->
+      <div v-else-if="tab === 'hot'" class="nx-home-wrap" :style="L.contentNext">
+        <div class="nx-home-bar" :style="L.wideNext">
+          <div class="nx-search-pill" :style="themeStyles.card" @click="onOpenInput">
+            <text class="nx-search-ico" :style="themeStyles.accentText">●</text>
+            <text class="nx-search-kw" :style="keyword ? themeStyles.text : themeStyles.textDim">{{ keyword || '搜索视频、UP主或图文（点击输入）' }}</text>
+          </div>
+          <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
+            <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
+          </div>
+          <div class="nx-seg-wrap" :style="themeStyles.card">
+            <div
+              v-for="st in searchTypes"
+              :key="'hotst' + st.id"
+              class="nx-seg-btn"
+              :style="searchType === st.id ? themeStyles.accentBox : {}"
+              @click="setSearchType(st.id)"
+            >
+              <text class="nx-seg-t" :style="searchType === st.id ? s2(themeStyles.accentText, { fontWeight: '600' }) : themeStyles.textDim">{{ st.label }}</text>
+            </div>
+          </div>
+          <div class="nx-refresh-btn" :style="themeStyles.card" @click="onRefreshTab">
+            <text class="nx-refresh-t" :style="themeStyles.accentText">{{ loading ? '刷新中' : '刷新' }}</text>
+          </div>
+        </div>
+        <scroller ref="hotScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @loadmore="onHotLoadMore" @scrolltolower="onHotLoadMore">
+          <div class="nx-grid4" :style="L.gridNext">
+            <div v-for="(it, idx) in hotDisplayItems" :key="it.bvid" class="nx-card4" :style="s2(L.cardNext, themeStyles.card)" @click="onPlayItem(it)">
+              <image class="nx-thumb4" :src="it.cover" :width="L.numNext.card" :height="L.numNext.thumbH" :style="L.thumbNext"></image>
+              <div class="nx-card4-body" :style="L.vinfoNext">
+                <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
+                <div class="nx-card4-row">
+                  <div class="nx-card4-left">
+                    <div class="nx-rank-pill" :style="idx === 0 ? themeStyles.accentBox : themeStyles.pill">
+                      <text class="nx-rank-t" :style="idx === 0 ? themeStyles.accentText : (idx === 1 ? { color: '#F59E0B' } : (idx === 2 ? { color: '#38BDF8' } : themeStyles.textDim))">{{ idx < 9 ? '0' + (idx + 1) : String(idx + 1) }}</text>
+                    </div>
+                    <text class="nx-card4-meta" :style="themeStyles.textDim">{{ it.up || '' }}</text>
                   </div>
-                  <text class="nx-card4-meta" :style="themeStyles.textDim">{{ it.up || '' }}</text>
-                </div>
-                <div v-if="it.duration" class="nx-dur-pill">
-                  <text class="nx-dur-t">{{ it.duration }}</text>
+                  <div v-if="it.duration" class="nx-dur-pill" :style="themeStyles.pill">
+                    <text class="nx-dur-t" :style="themeStyles.textDim">{{ it.duration }}</text>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-        <div v-if="hotItems.length" class="more-row" :style="L.wideNext">
-          <div class="more-half" :style="themeStyles.card" @click="onRefreshTab">
-            <text class="more-text" :style="themeStyles.accentText">刷新</text>
+          <div v-if="hotDisplayItems.length" class="more-row" :style="L.wideNext">
+            <div class="more-half" :style="themeStyles.card" @click="onRefreshTab">
+              <text class="more-text" :style="themeStyles.accentText">{{ loading ? '加载中…' : '刷新' }}</text>
+            </div>
           </div>
-          <div class="more-half" :style="themeStyles.card" @click="loadMoreHot">
-            <text class="more-text" :style="themeStyles.accentText">{{ moreBtnText }}</text>
+          <div v-if="!hotDisplayItems.length && !loading" class="empty" :style="L.wideNext">
+            <text class="empty-text" :style="themeStyles.textDim">{{ statusText || '暂无热门内容' }}</text>
           </div>
-        </div>
-        <div v-if="!hotItems.length && !loading" class="empty" :style="L.wideNext">
-          <text class="empty-text" :style="themeStyles.textDim">{{ statusText || '暂无热门内容' }}</text>
-        </div>
-      </scroller>
+        </scroller>
+      </div>
 
       <!-- 私信：双栏磨砂会话列表 + 聊天记录 + 快捷回复 -->
       <div v-else-if="tab === 'msg'" class="nx-msg-wrap" :style="L.contentNext">
@@ -431,8 +424,8 @@
             </div>
           </scroller>
           <div class="nx-msg-input-bar">
-            <div class="nx-msg-input" :style="themeStyles.pill" @click="onSendMsg">
-              <text class="nx-msg-input-t" :style="themeStyles.textDim">{{ activeMsgSession ? ('发送私信给 ' + activeMsgSession.name + '…') : '选择左侧会话后发私信' }}</text>
+            <div class="nx-msg-input" :style="themeStyles.pill" @click="onComposeMsg">
+              <text class="nx-msg-input-t" :style="msgDraft ? themeStyles.text : themeStyles.textDim">{{ msgDraft || (activeMsgSession ? ('发送私信给 ' + activeMsgSession.name + '…') : '选择左侧会话后发私信') }}</text>
             </div>
             <div class="nx-msg-send" :style="themeStyles.accentBg" @click="onSendMsg">
               <text class="nx-msg-send-t">{{ msgSending ? '发送中' : '发送' }}</text>
@@ -530,15 +523,18 @@
                 <text class="nx-set-title" :style="themeStyles.text">{{ mySpace.order === 'history' ? '云端观看历史' : (mySpace.order === 'dynamic' ? '关注动态' : (mySpace.order === 'stow' ? '最多收藏' : '个人投稿')) }}</text>
                 <text class="nx-msg-action" :style="themeStyles.accentText" @click="refreshMySpace">{{ mySpace.loading ? '加载中…' : '刷新' }}</text>
               </div>
-              <scroller class="nx-scroll">
+              <scroller ref="mySpaceScroller" class="nx-scroll" loadmoreoffset="60" @loadmore="onMySpaceLoadMore" @scrolltolower="onMySpaceLoadMore">
                 <div class="nx-grid4">
-                  <div v-for="it in mySpace.items" :key="'my-' + (it.key || it.bvid)" class="nx-card4" :style="s2(L.mineCardNext, themeStyles.pill)" @click="onPlayItem(it)">
+                  <div v-for="(it, idx) in mySpace.items" :key="'my-' + idx" class="nx-card4" :style="mineCardStyle" @click="onPlayItem(it)">
                     <image class="nx-thumb4" :src="it.cover" :width="L.numNext.mineCard" :height="L.numNext.mineThumbH" :style="L.mineThumbNext"></image>
                     <div class="nx-card4-body" :style="L.mineCardNext">
                       <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
                       <text class="nx-card4-meta" :style="themeStyles.textDim">{{ mySpaceItemMeta(it) }}</text>
                     </div>
                   </div>
+                </div>
+                <div v-if="mySpace.items.length && mySpace.loading" class="empty">
+                  <text class="empty-text" :style="themeStyles.textDim">加载中…</text>
                 </div>
                 <div v-if="!mySpace.items.length" class="empty">
                   <text class="empty-text" :style="themeStyles.textDim">{{ mySpaceEmptyText }}</text>
@@ -571,7 +567,7 @@
         <div class="nx-set-cats">
           <div class="nx-set-cat" :style="settingsCat === 'theme' ? themeStyles.accentBox : themeStyles.card" @click="setSettingsCat('theme')">
             <text class="nx-set-cat-t" :style="settingsCat === 'theme' ? themeStyles.accentText : themeStyles.text">外观与主题</text>
-            <text class="nx-set-cat-d" :style="themeStyles.textDim">{{ themeObj.colorModeLabel }} · {{ themeObj.themeName }} · {{ themeObj.frostLabel }}</text>
+            <text class="nx-set-cat-d" :style="themeStyles.textDim">{{ themeObj.themeName }} · {{ themeObj.frostLabel }}</text>
           </div>
           <div class="nx-set-cat" :style="settingsCat === 'video' ? themeStyles.accentBox : themeStyles.card" @click="setSettingsCat('video')">
             <text class="nx-set-cat-t" :style="settingsCat === 'video' ? themeStyles.accentText : themeStyles.text">视频与解码</text>
@@ -590,25 +586,8 @@
         <scroller class="nx-set-body">
           <!-- 外观与主题 -->
           <template v-if="settingsCat === 'theme'">
-            <div class="nx-set-card-row" :style="themeStyles.card">
-              <div>
-                <text class="nx-set-title" :style="themeStyles.text">显示模式</text>
-                <text class="nx-set-sub" :style="themeStyles.textDim">默认浅色纯白背景，可随时切换深色 OLED</text>
-              </div>
-              <div class="nx-frost-row" :style="themeStyles.pill">
-                <div
-                  v-for="cm in colorModeList"
-                  :key="cm.id"
-                  class="nx-frost-btn"
-                  :style="colorMode === cm.id ? themeStyles.accentBox : {}"
-                  @click="onPickColorMode(cm.id)"
-                >
-                  <text class="nx-frost-t" :style="colorMode === cm.id ? s2(themeStyles.accentText, { fontWeight: '600' }) : themeStyles.textDim">{{ cm.label }}</text>
-                </div>
-              </div>
-            </div>
             <div class="nx-set-card" :style="themeStyles.card">
-              <text class="nx-set-title" :style="themeStyles.text">主题强调色</text>
+              <text class="nx-set-title" :style="themeStyles.text">主题颜色</text>
               <text class="nx-set-sub" :style="themeStyles.textDim">实时联动导航高亮、私信气泡、进度条与设置选中态</text>
               <div class="nx-swatch-row">
                 <div
@@ -739,8 +718,8 @@
         </scroller>
       </div>
 
-      <!-- 扫码视图：二维码真正水平居中（左右等宽弹力列夹持），状态/按钮在左列 -->
-      <div v-else class="qr-wrap" :style="L.contentNext">
+      <!-- 扫码视图：二维码真正水平居中（左右等宽弹力列夹持），状态/按钮在左列（显式限定 tab === 'qr'，防止未知 tab 误落入登录页） -->
+      <div v-else-if="tab === 'qr'" class="qr-wrap" :style="L.contentNext">
         <div class="qr-left">
           <text class="qr-state" :style="themeStyles.text">{{ qr.message }}</text>
           <text class="qr-hint" :style="themeStyles.textDim">打开手机B站 App 扫码</text>
@@ -825,10 +804,10 @@
             <text class="cc-text">{{ subtitleText }}</text>
           </div>
           <div v-if="popupBarVisible" class="poverlay-bar" :style="overlayBarStyle">
-            <div class="pob-btn" @click="onTogglePlay">
+            <div class="pob-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
               <image class="pob-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="18" :height="18" @click="onTogglePlay"></image>
             </div>
-            <text class="cb-time cb-time-lead">{{ playCurText }}</text>
+            <text class="cb-time cb-time-lead" :style="themeStyles.accentText">{{ playCurText }}</text>
             <seekbar
               class="cb-seek"
               :style="overlayTrackStyle"
@@ -900,7 +879,7 @@
          直播的评论流与点播不同族（弹幕式、实时滚动），复用点播评论区语义不对；
          而且三个按钮（含收藏）在直播态已隐藏，favOverlay 永远不会被打开，
          整列一起隐藏是安全的。隐藏后中列视频区靠 .pvideo-live 撑满 266px。 -->
-    <div v-if="mode === 'play' && !isLivePlay" class="pright" :style="s2(L.playRight, themeStyles.playPanel)">
+    <div v-if="mode === 'play' && !isLivePlay" class="pright" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))">
       <!-- 【3.5.6 第二十一轮：全屏 = 只换右列内容，不动视频】
            用户要求：点全屏后不对视频位置做任何改动，把进度条 / 播放 / 退出全屏 /
            互动选项挪到右手边。所以这一列在任何状态下都占着同样的像素，
@@ -918,7 +897,7 @@
            条件写全、互不依赖，反正它们本来就互斥。 -->
       <template v-if="!ui.side && interact.visible">
         <div class="ip-head" :style="s2(ipHeadStyle, themeStyles.playPanel)">
-          <text class="ip-title" :style="themeStyles.text">{{ interactTitle }}</text>
+          <text class="ip-title" :style="themeStyles.playText">{{ interactTitle }}</text>
           <text class="ip-count" :style="themeStyles.accentText">{{ interact.leaf ? '结局' : (interact.countdown > 0 ? interact.countdown + 's' : '选择') }}</text>
         </div>
         <div class="side-body" :style="ipBodyStyle">
@@ -931,27 +910,27 @@
               @click="onChoiceTap(ch)"
             >
               <text class="ip-choice-idx" :style="themeStyles.accentText">{{ ci + 1 }}</text>
-              <text class="ip-choice-text" :style="themeStyles.text">{{ ch.option }}</text>
+              <text class="ip-choice-text" :style="themeStyles.playText">{{ ch.option }}</text>
               <text v-if="ch.isDefault" class="ip-choice-tag" :style="themeStyles.accentText">默认</text>
             </div>
-            <text v-if="!interactChoices.length && !interact.leaf" class="ip-status" :style="themeStyles.textDim">{{ interact.autoJump ? '自动连播片段，本段结束自动进入下一段' : '本段没有可点选项，等待自动连播…' }}</text>
-            <text class="ip-status" :style="themeStyles.textDim">{{ interact.status }}</text>
+            <text v-if="!interactChoices.length && !interact.leaf" class="ip-status" :style="themeStyles.playTextDim">{{ interact.autoJump ? '自动连播片段，本段结束自动进入下一段' : '本段没有可点选项，等待自动连播…' }}</text>
+            <text class="ip-status" :style="themeStyles.playTextDim">{{ interact.status }}</text>
           </scroller>
         </div>
         <div class="ip-foot" :style="s2(ipFootStyle, themeStyles.playPanel)">
           <div v-if="interact.history.length && !interact.noBacktracking" class="ip-btn" :style="themeStyles.playPill" @click="onInteractBack">
-            <text class="ip-btn-t" :style="themeStyles.text">‹ 回退</text>
+            <text class="ip-btn-t" :style="themeStyles.playText">‹ 回退</text>
           </div>
           <div class="ip-btn" :style="themeStyles.playPill" @click="onInteractReplay">
-            <text class="ip-btn-t" :style="themeStyles.text">重播本段</text>
+            <text class="ip-btn-t" :style="themeStyles.playText">重播本段</text>
           </div>
           <!-- 同左列那颗键：本稿没有 CC 轨道时连这颗一起收掉，
                否则互动片段里会留一颗点了必然没反应的按钮。 -->
           <div v-if="ccHasTracks" class="ip-btn" :style="themeStyles.playPill" @click="onCcToggle">
-            <text class="ip-btn-t" :style="themeStyles.text">{{ cc.on ? '字幕关' : '字幕开' }}</text>
+            <text class="ip-btn-t" :style="themeStyles.playText">{{ cc.on ? '字幕关' : '字幕开' }}</text>
           </div>
           <div class="ip-btn" :style="themeStyles.playPill" @click="onInteractClose">
-            <text class="ip-btn-t" :style="themeStyles.text">收起</text>
+            <text class="ip-btn-t" :style="themeStyles.playText">收起</text>
           </div>
         </div>
       </template>
@@ -961,7 +940,7 @@
           <div class="fav-exit" :style="themeStyles.playPill" @click="closeFavOverlay">
             <text class="fav-exit-text" :style="themeStyles.accentText">‹ 退出</text>
           </div>
-          <text class="fav-title" :style="themeStyles.text">选择收藏夹</text>
+          <text class="fav-title" :style="themeStyles.playText">选择收藏夹</text>
         </div>
         <div class="side-body">
           <scroller class="side-scroll" :style="L.rightScroll">
@@ -971,10 +950,10 @@
               :class="f.has ? 'favrow-sel' : 'favrow'" :style="s2(L.rightInner, f.has ? themeStyles.accentBox : themeStyles.playCard)"
               @click="onFavPick(f)"
             >
-              <text :class="f.has ? 'favrow-name-sel' : 'favrow-name'" :style="f.has ? themeStyles.accentText : themeStyles.text">{{ f.title }}</text>
-              <text :class="f.has ? 'favrow-count-sel' : 'favrow-count'" :style="f.has ? themeStyles.accentText : themeStyles.textDim">{{ f.count }}</text>
+              <text :class="f.has ? 'favrow-name-sel' : 'favrow-name'" :style="f.has ? themeStyles.accentText : themeStyles.playText">{{ f.title }}</text>
+              <text :class="f.has ? 'favrow-count-sel' : 'favrow-count'" :style="f.has ? themeStyles.accentText : themeStyles.playTextDim">{{ f.count }}</text>
             </div>
-            <text v-if="favStatus" class="side-status" :style="s2(L.rightInner, themeStyles.textDim)">{{ favStatus }}</text>
+            <text v-if="favStatus" class="side-status" :style="s2(L.rightInner, themeStyles.playTextDim)">{{ favStatus }}</text>
           </scroller>
         </div>
       </template>
@@ -990,13 +969,13 @@
              总高仍然 = 视口高。 -->
         <div v-if="epTabsVisible" class="ep-tabs" :style="s2(epTabsStyle, themeStyles.playPanel)">
           <div :class="epTabNow === 'reply' ? 'ep-tab-on' : 'ep-tab'" :style="epTabNow === 'reply' ? themeStyles.accentBox : themeStyles.playPill" @click="onEpTab('reply')">
-            <text :class="epTabNow === 'reply' ? 'ep-tab-t ep-tab-t-on' : 'ep-tab-t'" :style="epTabNow === 'reply' ? themeStyles.accentText : themeStyles.textDim">评论{{ replyCount ? ' ' + replyCount : '' }}</text>
+            <text :class="epTabNow === 'reply' ? 'ep-tab-t ep-tab-t-on' : 'ep-tab-t'" :style="epTabNow === 'reply' ? themeStyles.accentText : themeStyles.playTextDim">评论{{ replyCount ? ' ' + replyCount : '' }}</text>
           </div>
           <div v-if="epHasPages" :class="epTabNow === 'pages' ? 'ep-tab-on' : 'ep-tab'" :style="epTabNow === 'pages' ? themeStyles.accentBox : themeStyles.playPill" @click="onEpTab('pages')">
-            <text :class="epTabNow === 'pages' ? 'ep-tab-t ep-tab-t-on' : 'ep-tab-t'" :style="epTabNow === 'pages' ? themeStyles.accentText : themeStyles.textDim">{{ epPageLabel }}</text>
+            <text :class="epTabNow === 'pages' ? 'ep-tab-t ep-tab-t-on' : 'ep-tab-t'" :style="epTabNow === 'pages' ? themeStyles.accentText : themeStyles.playTextDim">{{ epPageLabel }}</text>
           </div>
           <div v-if="epHasSeason" :class="epTabNow === 'season' ? 'ep-tab-on' : 'ep-tab'" :style="epTabNow === 'season' ? themeStyles.accentBox : themeStyles.playPill" @click="onEpTab('season')">
-            <text :class="epTabNow === 'season' ? 'ep-tab-t ep-tab-t-on' : 'ep-tab-t'" :style="epTabNow === 'season' ? themeStyles.accentText : themeStyles.textDim">{{ epSeasonLabel }}</text>
+            <text :class="epTabNow === 'season' ? 'ep-tab-t ep-tab-t-on' : 'ep-tab-t'" :style="epTabNow === 'season' ? themeStyles.accentText : themeStyles.playTextDim">{{ epSeasonLabel }}</text>
           </div>
         </div>
 
@@ -1012,36 +991,36 @@
                  返回是瞬时的 —— 列表数据一直躺在 replies 里，没有重新请求。 -->
             <template v-if="replyDetail">
               <div class="rv-back" :style="themeStyles.playPill" @click="closeReplyDetail">
-                <text class="rv-back-t" :style="s2(themeStyles.text, { fontWeight: '600' })">‹ 返回</text>
+                <text class="rv-back-t" :style="s2(themeStyles.playText, { fontWeight: '600' })">‹ 返回</text>
               </div>
               <div class="rv-head" :style="L.rightInner" @click="openSpaceFromReply(replyDetail)">
                 <image v-if="replyDetail.avatar" class="rv-face" :src="replyDetail.avatar" :width="34" :height="34" @click="openSpaceFromReply(replyDetail)"></image>
                 <div class="rv-idcol" @click="openSpaceFromReply(replyDetail)">
-                  <text class="rv-name" :style="themeStyles.text" @click="openSpaceFromReply(replyDetail)">{{ replyDetail.name }}</text>
-                  <text class="rv-time" :style="themeStyles.textDim">{{ replyTime(replyDetail) }}</text>
+                  <text class="rv-name" :style="themeStyles.playText" @click="openSpaceFromReply(replyDetail)">{{ replyDetail.name }}</text>
+                  <text class="rv-time" :style="themeStyles.playTextDim">{{ replyTime(replyDetail) }}</text>
                 </div>
               </div>
-              <text class="rv-msg" :style="s2(L.rightInner, themeStyles.text)">{{ replyDetail.message }}</text>
+              <text class="rv-msg" :style="s2(L.rightInner, themeStyles.playText)">{{ replyDetail.message }}</text>
               <div class="rv-like" @click="toggleReplyLike(replyDetail)">
                 <image class="rv-like-icon" :src="replyDetail.liked ? ic.likeOn : ic.like" :width="15" :height="15"></image>
-                <text :class="replyDetail.liked ? 'rv-like-num-on' : 'rv-like-num'" :style="replyDetail.liked ? themeStyles.accentText : themeStyles.textDim">{{ formatCount(replyDetail.likes) }}</text>
+                <text :class="replyDetail.liked ? 'rv-like-num-on' : 'rv-like-num'" :style="replyDetail.liked ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(replyDetail.likes) }}</text>
               </div>
-              <text v-if="replyLikeTip" class="rv-like-tip" :style="themeStyles.textDim">{{ replyLikeTip }}</text>
-              <text v-if="replyOpen.loading && !replyOpen.items.length" class="reply-sub-status" :style="themeStyles.textDim">回复加载中…</text>
-              <div v-for="ch in replyOpen.items.slice(0, replyOpen.shown)" :key="'rd' + ch.rpid" class="reply-child" :style="themeStyles.playCard">
+              <text v-if="replyLikeTip" class="rv-like-tip" :style="themeStyles.playTextDim">{{ replyLikeTip }}</text>
+              <text v-if="replyOpen.loading && !replyOpen.items.length" class="reply-sub-status" :style="themeStyles.playTextDim">回复加载中…</text>
+              <div v-for="ch in replyOpen.items.slice(0, replyOpen.shown)" :key="'rd' + ch.rpid" class="reply-child" :style="themeStyles.playCommentRow">
                 <div class="reply-child-user" @click="openSpaceFromReply(ch)">
-                  <text class="reply-name" :style="themeStyles.textDim" @click="openSpaceFromReply(ch)">{{ ch.name }}</text>
+                  <text class="reply-name" :style="themeStyles.playTextDim" @click="openSpaceFromReply(ch)">{{ ch.name }}</text>
                 </div>
-                <text class="reply-msg" :style="themeStyles.text">{{ ch.message }}</text>
+                <text class="reply-msg" :style="themeStyles.playText">{{ ch.message }}</text>
                 <div class="rv-like-child" @click="toggleReplyLike(ch)">
                   <image class="rv-like-child-icon" :src="ch.liked ? ic.likeOn : ic.like" :width="13" :height="13"></image>
-                  <text :class="ch.liked ? 'rv-like-child-num-on' : 'rv-like-child-num'" :style="ch.liked ? themeStyles.accentText : themeStyles.textDim">{{ formatCount(ch.likes) }}</text>
+                  <text :class="ch.liked ? 'rv-like-child-num-on' : 'rv-like-child-num'" :style="ch.liked ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(ch.likes) }}</text>
                 </div>
               </div>
               <div v-if="!replyOpen.loading && (replyOpen.shown < replyOpen.items.length || !replyOpen.noMore)" class="reply-more" :style="themeStyles.playPill" @click="moreChildren">
                 <text class="reply-more-text" :style="themeStyles.accentText">更多回复</text>
               </div>
-              <text v-if="!replyOpen.items.length && !replyOpen.loading" class="reply-sub-status" :style="themeStyles.textDim">暂无回复</text>
+              <text v-if="!replyOpen.items.length && !replyOpen.loading" class="reply-sub-status" :style="themeStyles.playTextDim">暂无回复</text>
             </template>
             <template v-else>
             <!-- 【3.5.32】简介搬到右列评论区最上方（用户 m02342-2）：默认 4 行，点一下
@@ -1059,36 +1038,36 @@
             <div v-if="hasDesc" class="desc-box" :style="s2(L.rightInner, themeStyles.playCard)" @click="onDescTap">
               <!-- 两个态必须是两个独立节点 + 不同 key：同 tag 的 v-if/v-else 在
                    Vue2 里是原地 patch 同一个元素，只换 class 撤不掉 lines:4。 -->
-              <text v-if="descOpen" :key="'desc-open'" class="desc-text" :style="themeStyles.text">{{ playDesc }}</text>
-              <text v-else :key="'desc-fold'" class="desc-text desc-text-fold" :style="themeStyles.text">{{ playDesc }}</text>
+              <text v-if="descOpen" :key="'desc-open'" class="desc-text" :style="themeStyles.playText">{{ playDesc }}</text>
+              <text v-else :key="'desc-fold'" class="desc-text desc-text-fold" :style="themeStyles.playText">{{ playDesc }}</text>
               <text class="desc-tap" :style="themeStyles.accentText">{{ descOpen ? '收起简介 ▲' : '展开简介 ▼' }}</text>
             </div>
-            <text v-if="replyStatus" class="reply-status" :style="themeStyles.textDim">{{ replyStatus }}</text>
-            <div v-for="rp in replies" :key="'rp' + rp.rpid" class="reply-block reply-block-n" :style="s2(L.rightInner, themeStyles.playCard)">
+            <text v-if="replyStatus" class="reply-status" :style="themeStyles.playTextDim">{{ replyStatus }}</text>
+            <div v-for="rp in replies" :key="'rp' + rp.rpid" class="reply-block reply-block-n" :style="s2(L.rightInner, themeStyles.playCommentRow)">
               <!-- 点头像或昵称 → 进用户主页；点时间或正文 → 进评论详情（均由独立 div 承载 @click，兼容 falcon 事件机制）。 -->
               <div class="reply-item">
                 <div class="reply-head" :style="L.replyHead">
                   <div class="reply-user" :style="L.replyUser" @click="openSpaceFromReply(rp)">
                     <image v-if="rp.avatar" class="reply-face" :src="rp.avatar" :width="22" :height="22" @click="openSpaceFromReply(rp)"></image>
-                    <text class="reply-name" :style="s2(L.replyName, themeStyles.textDim)" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
+                    <text class="reply-name" :style="s2(L.replyName, themeStyles.playTextDim)" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
                   </div>
                   <!-- 【3.5.32】评论时间（用户 m02342-4）。原来这里只有「▲ 赞数 · n 条回复」，
                        按 m02401-1 全部删掉：三角点赞符号与「查看 N 回复」都不要了，
                        位置让给时间。 -->
                   <div class="reply-time-hit" @click="openReplyDetail(rp)">
-                    <text class="reply-time" :style="themeStyles.textMuted" @click="openReplyDetail(rp)">{{ replyTime(rp) }}</text>
+                    <text class="reply-time" :style="themeStyles.playTextDim" @click="openReplyDetail(rp)">{{ replyTime(rp) }}</text>
                   </div>
                 </div>
                 <div class="reply-msg-hit" @click="openReplyDetail(rp)">
-                  <text class="reply-msg" :style="themeStyles.text">{{ rp.message }}</text>
+                  <text class="reply-msg" :style="themeStyles.playText">{{ rp.message }}</text>
                 </div>
               </div>
             </div>
             <div v-if="replies.length && !replyNoMore" class="reply-more" :style="themeStyles.playPill" @click="loadMoreReplies">
               <text class="reply-more-text" :style="themeStyles.accentText">{{ replyLoading ? '加载中…' : '加载更多评论' }}</text>
             </div>
-            <text v-if="!replies.length && !replyLoading && !replyStatus" class="reply-status" :style="themeStyles.textDim">暂无评论</text>
-            <text v-if="!replies.length && replyLoading" class="reply-status" :style="themeStyles.textDim">评论加载中…</text>
+            <text v-if="!replies.length && !replyLoading && !replyStatus" class="reply-status" :style="themeStyles.playTextDim">暂无评论</text>
+            <text v-if="!replies.length && replyLoading" class="reply-status" :style="themeStyles.playTextDim">评论加载中…</text>
             </template>
           </scroller>
         </div>
@@ -1097,7 +1076,7 @@
         <!-- 收起选项后仍要能一键回选项面板：用整行替换输入框，不改任何几何。 -->
         <div v-if="interact.active && !interact.visible && interact.pending" class="pinput" :style="s2(L.rightInput, themeStyles.playPanel)">
           <div class="pinput-box" :style="s2(L.pinBox, themeStyles.playPill)" @click="onInteractOpen">
-            <text class="pinput-text" :style="s2(L.pinText, themeStyles.text)">‹ 显示本段互动选项</text>
+            <text class="pinput-text" :style="s2(L.pinText, themeStyles.playText)">‹ 显示本段互动选项</text>
           </div>
           <div class="pinput-send" :style="s2(L.pinSend, themeStyles.accentBg)" @click="onComposeReply">
             <text class="pinput-send-text" style="color:#FFFFFF;font-weight:700;">评论</text>
@@ -1105,7 +1084,7 @@
         </div>
         <div v-else class="pinput" :style="s2(L.rightInput, themeStyles.playPanel)">
           <div class="pinput-box" :style="s2(L.pinBox, themeStyles.playPill)" @click="onComposeReply">
-            <text :class="cinText ? 'pinput-text' : 'pinput-ph'" :style="s2(L.pinText, cinText ? themeStyles.text : themeStyles.textDim)">{{ cinText || (hasLogin ? '发一条友善的评论…' : '未登录 · 不能评论') }}</text>
+            <text :class="cinText ? 'pinput-text' : 'pinput-ph'" :style="s2(L.pinText, cinText ? themeStyles.playText : themeStyles.playTextDim)">{{ cinText || (hasLogin ? '发一条友善的评论…' : '未登录 · 不能评论') }}</text>
           </div>
           <div :class="cinText ? 'pinput-send-on' : 'pinput-send'" :style="s2(L.pinSend, themeStyles.accentBg)" @click="onSendReply">
             <text class="pinput-send-text" style="color:#FFFFFF;font-weight:700;">发送</text>
@@ -1117,7 +1096,7 @@
              点击 → switchEp('page')，复用完整起播流程。
              三个页签用**三个独立 v-if**（不是 v-else-if 链）：falcon 对跨标签
              标签名不同的 v-else 链支持不稳，独立判断最保险，反正三者互斥。 -->
-        <scroller v-if="epTabNow === 'pages'" class="ep-list" :style="epListStyle">
+        <scroller v-if="epTabNow === 'pages'" class="ep-list" :style="s2(epListStyle, themeStyles.playPanel)">
           <div
             v-for="(p, i) in ep.pages"
             :key="'pg' + p.cid"
@@ -1125,19 +1104,19 @@
             :style="i === ep.pageIndex ? themeStyles.accentBox : themeStyles.playCard"
             @click="switchEp('page', p)"
           >
-            <text :class="i === ep.pageIndex ? 'ep-idx ep-idx-on' : 'ep-idx'" :style="i === ep.pageIndex ? themeStyles.accentText : themeStyles.textDim">P{{ p.page }}</text>
-            <text :class="i === ep.pageIndex ? 'ep-name ep-name-on' : 'ep-name'" :style="i === ep.pageIndex ? themeStyles.accentText : themeStyles.text">{{ p.title }}</text>
-            <text class="ep-dur" :style="themeStyles.textDim">{{ epDur(p.durationSec) }}</text>
+            <text :class="i === ep.pageIndex ? 'ep-idx ep-idx-on' : 'ep-idx'" :style="i === ep.pageIndex ? themeStyles.accentText : themeStyles.playTextDim">P{{ p.page }}</text>
+            <text :class="i === ep.pageIndex ? 'ep-name ep-name-on' : 'ep-name'" :style="i === ep.pageIndex ? themeStyles.accentText : themeStyles.playText">{{ p.title }}</text>
+            <text class="ep-dur" :style="themeStyles.playTextDim">{{ epDur(p.durationSec) }}</text>
           </div>
-          <text class="ep-note" :style="themeStyles.textDim">{{ epSwitchText || ('共 ' + ep.pages.length + ' P · 点任意一段切换') }}</text>
+          <text class="ep-note" :style="themeStyles.playTextDim">{{ epSwitchText || ('共 ' + ep.pages.length + ' P · 点任意一段切换') }}</text>
         </scroller>
 
         <!-- 合集列表：按 section 分组（多节时显示节标题），当前集高亮。
              合集里每一集是**独立的 bvid**，切换会重新取 view + 取流。 -->
-        <scroller v-if="epTabNow === 'season'" class="ep-list" :style="epListStyle">
-          <text v-if="ep.season" class="ep-head" :style="themeStyles.text">{{ ep.season.title }} · 共 {{ ep.season.count }} 集</text>
+        <scroller v-if="epTabNow === 'season'" class="ep-list" :style="s2(epListStyle, themeStyles.playPanel)">
+          <text v-if="ep.season" class="ep-head" :style="themeStyles.playText">{{ ep.season.title }} · 共 {{ ep.season.count }} 集</text>
           <template v-for="r in epSeasonRows">
-            <text v-if="r.kind === 'sec'" :key="'sc' + r.key" class="ep-sec" :style="themeStyles.textDim">{{ r.title }}</text>
+            <text v-if="r.kind === 'sec'" :key="'sc' + r.key" class="ep-sec" :style="themeStyles.playTextDim">{{ r.title }}</text>
             <div
               v-if="r.kind === 'ep'"
               :key="r.key"
@@ -1145,12 +1124,12 @@
               :style="r.on ? themeStyles.accentBox : themeStyles.playCard"
               @click="switchEp('season', r.row)"
             >
-              <text :class="r.on ? 'ep-idx ep-idx-on' : 'ep-idx'">{{ r.on ? '▶' : r.no }}</text>
-              <text :class="r.on ? 'ep-name ep-name-on' : 'ep-name'">{{ r.row.title }}</text>
-              <text class="ep-dur">{{ r.dur }}</text>
+              <text :class="r.on ? 'ep-idx ep-idx-on' : 'ep-idx'" :style="r.on ? themeStyles.accentText : themeStyles.playTextDim">{{ r.on ? '▶' : r.no }}</text>
+              <text :class="r.on ? 'ep-name ep-name-on' : 'ep-name'" :style="r.on ? themeStyles.accentText : themeStyles.playText">{{ r.row.title }}</text>
+              <text class="ep-dur" :style="themeStyles.playTextDim">{{ r.dur }}</text>
             </div>
           </template>
-          <text class="ep-note">{{ epSwitchText || ('第 ' + (epSeasonPos.flat || 1) + ' / ' + (ep.season ? ep.season.count : 0) + ' 集') }}</text>
+          <text class="ep-note" :style="themeStyles.playTextDim">{{ epSwitchText || ('第 ' + (epSeasonPos.flat || 1) + ' / ' + (ep.season ? ep.season.count : 0) + ' 集') }}</text>
         </scroller>
       </template>
     </div>
@@ -1162,7 +1141,7 @@
          一旦 .pright 不渲染，这 274px 就没有任何不透明元素兜底，会把上一屏的 fb 残留
          像素透出来（浏览态列表的封面、图文正文等），看起来像"右侧半屏花了"。
          所以直播态放一个同宽同高、同底色的空占位，几何与 .pright 完全一致。 -->
-    <div v-if="isLivePlay" class="pright-fill" :style="L.playRight"></div>
+    <div v-if="isLivePlay" class="pright-fill" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))"></div>
 
     <!-- 图文详情：中列正文（896 宽，评论打开时被评论面板替换） -->
     <div v-if="mode === 'article' && !commentsOpen" class="astage" :style="L.articleBody">
@@ -1234,13 +1213,13 @@
           <text class="rv-msg">{{ replyDetail.message }}</text>
           <div class="rv-like" @click="toggleReplyLike(replyDetail)">
             <image class="rv-like-icon" :src="replyDetail.liked ? ic.likeOn : ic.like" :width="15" :height="15"></image>
-            <text :class="replyDetail.liked ? 'rv-like-num-on' : 'rv-like-num'">{{ formatCount(replyDetail.likes) }}</text>
+            <text :class="replyDetail.liked ? 'rv-like-num-on' : 'rv-like-num'" :style="replyDetail.liked ? themeStyles.accentText : themeStyles.playTextDim">{{ formatCount(replyDetail.likes) }}</text>
           </div>
           <text v-if="replyLikeTip" class="rv-like-tip">{{ replyLikeTip }}</text>
           <text v-if="replyOpen.loading && !replyOpen.items.length" class="reply-sub-status">回复加载中…</text>
           <div v-for="ch in replyOpen.items.slice(0, replyOpen.shown)" :key="'ad' + ch.rpid" class="reply-child">
             <div class="reply-child-user" @click="openSpaceFromReply(ch)">
-              <text class="reply-name" @click="openSpaceFromReply(ch)">{{ ch.name }}</text>
+              <text class="reply-name" :style="themeStyles.playTextDim" @click="openSpaceFromReply(ch)">{{ ch.name }}</text>
             </div>
             <text class="reply-msg">{{ ch.message }}</text>
             <div class="rv-like-child" @click="toggleReplyLike(ch)">
@@ -1261,7 +1240,7 @@
             <div class="reply-head">
               <div class="reply-user" @click="openSpaceFromReply(rp)">
                 <image v-if="rp.avatar" class="reply-face" :src="rp.avatar" :width="24" :height="24" @click="openSpaceFromReply(rp)"></image>
-                <text class="reply-name" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
+                <text class="reply-name" :style="themeStyles.playTextDim" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
               </div>
               <div class="reply-time-hit" @click="openReplyDetail(rp)">
                 <text class="reply-time">{{ replyTime(rp) }}</text>
@@ -1352,9 +1331,9 @@
             <text class="nx-set-title" :style="themeStyles.text">{{ space.order === 'dynamic' ? 'Ta 的动态' : (space.order === 'stow' ? '最多收藏' : '个人投稿') }}</text>
             <text class="nx-msg-action" :style="themeStyles.accentText" @click="refreshSpace">{{ space.loading ? '刷新中…' : '刷新' }}</text>
           </div>
-          <scroller class="nx-scroll">
+          <scroller ref="spaceScroller" class="nx-scroll" loadmoreoffset="60" @loadmore="onSpaceLoadMore" @scrolltolower="onSpaceLoadMore">
             <div v-if="space.items.length" class="nx-grid4">
-              <div v-for="it in space.items" :key="it.key || it.bvid" class="nx-card4" :style="s2(L.mineCardNext, themeStyles.pill)" @click="onPlayFromSpace(it)">
+              <div v-for="(it, idx) in space.items" :key="'sp-' + idx" class="nx-card4" :style="mineCardStyle" @click="onPlayFromSpace(it)">
                 <image class="nx-thumb4" :src="it.cover" :width="L.numNext.mineCard" :height="L.numNext.mineThumbH" :style="L.mineThumbNext"></image>
                 <div class="nx-card4-body" :style="L.mineCardNext">
                   <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
@@ -1362,10 +1341,8 @@
                 </div>
               </div>
             </div>
-            <div v-if="space.items.length && !space.noMore" class="more-row" :style="L.wideNext">
-              <div class="more-half" :style="themeStyles.pill" @click="loadMoreSpace">
-                <text class="more-text" :style="themeStyles.accentText">{{ space.loading ? '加载中…' : '加载更多' }}</text>
-              </div>
+            <div v-if="space.items.length && space.loading" class="empty">
+              <text class="empty-text" :style="themeStyles.textDim">加载中…</text>
             </div>
             <div v-if="!space.items.length" class="empty">
               <text class="empty-text" :style="themeStyles.textDim">{{ spaceEmptyText }}</text>
@@ -2085,7 +2062,7 @@ export default {
         archiveCount: 0,
         likeNum: 0,
         official: '',
-        order: 'dynamic',
+        order: 'pubdate',
         items: [],
         pn: 1,
         total: 0,
@@ -2099,10 +2076,9 @@ export default {
       /* BiliNext 外观与主题 */
       themeId: 'pink',
       frostId: 'standard',
-      colorMode: 'light',
+      colorMode: 'dark',
       themePresets: THEME_PRESETS,
       frostList: FROST_ORDER.map((k) => FROST_PRESETS[k]),
-      colorModeList: COLOR_MODE_ORDER.map((k) => COLOR_MODES[k]),
       settingsCat: 'theme',
       /* BiliNext 私信状态 */
       msgSessions: [],
@@ -2111,7 +2087,13 @@ export default {
       msgLoading: false,
       msgSending: false,
       msgStatus: '',
-      msgUnreadTotal: 0
+      msgUnreadTotal: 0,
+      msgDraft: '',
+      playSideOpacity: 1,
+      homeVisibleLimit: 0,
+      hotVisibleLimit: 0,
+      spaceAllCount: 0,
+      mySpaceAllCount: 0
     };
   },
   computed: {
@@ -2135,10 +2117,29 @@ export default {
       }
       return list.length ? list[0] : null;
     },
-    homeDisplayItems() {
+    homeRawItems() {
       if (this.keyword) return this.searchResults[this.searchType] || [];
       if (this.searchType === 'video') return this.rcmdItems;
       return this.searchResults[this.searchType] || [];
+    },
+    homeDisplayItems() {
+      const raw = this.homeRawItems;
+      if (this.homeVisibleLimit > 0 && raw.length > this.homeVisibleLimit) {
+        return raw.slice(0, this.homeVisibleLimit);
+      }
+      return raw;
+    },
+    hotDisplayItems() {
+      if (this.hotVisibleLimit > 0 && this.hotItems.length > this.hotVisibleLimit) {
+        return this.hotItems.slice(0, this.hotVisibleLimit);
+      }
+      return this.hotItems;
+    },
+    spaceHasMore() {
+      return !this.space.noMore || this.space.items.length < this.spaceAllCount;
+    },
+    mySpaceHasMore() {
+      return !this.mySpace.noMore || this.mySpace.items.length < this.mySpaceAllCount;
     },
     // ---- 检查更新弹窗的展示文案（全部由 upd.stage 推导，模板里不写分支逻辑）----
     updHead() {
@@ -2577,8 +2578,11 @@ export default {
       return this.space.following ? '已关注' : '+ 关注';
     },
     spaceEmptyText() {
-      if (this.space.loading) return '正在加载投稿…';
-      return this.space.status || '暂无视频投稿';
+      if (this.space.loading) {
+        return this.space.order === 'dynamic' ? '正在加载动态…' : '正在加载投稿…';
+      }
+      if (this.space.status) return this.space.status;
+      return this.space.order === 'dynamic' ? '暂无动态' : '暂无视频投稿';
     },
     mySpaceName() {
       return (this.mySpace && this.mySpace.name) || (this.profile && this.profile.uname) || '我的主页';
@@ -2601,10 +2605,17 @@ export default {
     },
     mySpaceEmptyText() {
       if (this.mySpace.loading) {
-        return this.mySpace.order === 'history' ? '正在加载观看历史…' : '正在加载投稿…';
+        if (this.mySpace.order === 'history') return '正在加载观看历史…';
+        if (this.mySpace.order === 'dynamic') return '正在加载动态…';
+        return '正在加载投稿…';
       }
       if (this.mySpace.status) return this.mySpace.status;
-      return this.mySpace.order === 'history' ? '暂无云端观看历史' : '暂无视频投稿';
+      if (this.mySpace.order === 'history') return '暂无云端观看历史';
+      if (this.mySpace.order === 'dynamic') return '暂无动态';
+      return '暂无视频投稿';
+    },
+    mineCardStyle() {
+      return s2(this.L.mineCardNext, this.themeStyles.pill);
     },
     subtitleText() {
       if (!this.ccActive || !this.ccOwned) return '';
@@ -2715,8 +2726,15 @@ export default {
     // 头像已按用户决定移除（笔端 ImageLoader 对 face 路径不显示、dev机200 无法复现差异；
     // 昵称/等级仍由 profile 展示）
     moreBtnText() {
-      if (this.tab === 'rcmd') return this.moreNoMore ? '没有更多了' : '加载更多';
-      if (this.tab === 'search') return this.searchNoMoreMap[this.searchType] ? '没有更多了' : '加载更多';
+      if (this.tab === 'rcmd') {
+        if (this.homeDisplayItems.length < this.homeRawItems.length) return '加载更多';
+        return (this.keyword ? this.searchNoMoreMap[this.searchType] : this.moreNoMore) ? '没有更多了' : '加载更多';
+      }
+      if (this.tab === 'search') {
+        if (this.homeDisplayItems.length < this.homeRawItems.length) return '加载更多';
+        return this.searchNoMoreMap[this.searchType] ? '没有更多了' : '加载更多';
+      }
+      if (this.hotDisplayItems.length < this.hotItems.length) return '加载更多';
       return this.hotNoMore ? '没有更多了' : '加载更多';
     },
     // 已登录判定（以 nav 验证过的档案为准：过期 cookie 等同未登录，提示文案一致）
@@ -2728,23 +2746,22 @@ export default {
       if (this.qr.state === 'generate') return '生成中…';
       return '取消';
     },
-    // 图标表（随浅色/深色模式切换灰黑/灰白两版，激活态保持品牌色）
+    // 图标表（深色 OLED 与影院纯黑统一使用亮色线框图标，激活态保持品牌色）
     ic() {
-      const dark = this.colorMode === 'dark';
       return {
         home: icHome,
-        like: dark ? icLikeDark : icLikeLight,
+        like: icLikeDark,
         likeOn: icLikeOn,
-        coin: dark ? icCoinDark : icCoinLight,
+        coin: icCoinDark,
         coinOn: icCoinOn,
-        star: dark ? icStarDark : icStarLight,
+        star: icStarDark,
         starOn: icStarOn,
         comment: icComment,
         commentOn: icCommentOn,
         play: icPlay,
         pause: icPause,
-        back: dark ? icBackDark : icBackLight,
-        logo: dark ? icLogoDark : icLogoLight
+        back: icBackDark,
+        logo: icLogoDark
       };
     },
     // 图标栏底部小屏显：图文态显示「图文」，播放态显示进度。
@@ -2781,10 +2798,10 @@ export default {
       return this.themeObj ? this.themeObj.accent : SEEK_ACTIVE_COLOR;
     },
     seekTrackColor() {
-      return this.colorMode === 'light' ? '#CBD5E1' : SEEK_TRACK_COLOR;
+      return SEEK_TRACK_COLOR;
     },
     seekHandleColor() {
-      return this.colorMode === 'light' ? (this.themeObj ? this.themeObj.accent : '#FB7299') : SEEK_HANDLE_COLOR;
+      return SEEK_HANDLE_COLOR;
     },
     seekTrackPx() {
       return SEEK_TRACK_PX;
@@ -3032,6 +3049,27 @@ export default {
       clearInterval(this._loadTimer);
       this._intervals.delete(this._loadTimer);
       this._loadTimer = 0;
+    },
+    startPlayFadeIn() {
+      this.stopPlayFadeIn();
+      this.playSideOpacity = 0.05;
+      let step = 0;
+      const steps = [0.28, 0.55, 0.80, 1];
+      this._fadeTimer = setInterval(() => {
+        if (this.mode !== 'play' || step >= steps.length) {
+          if (this.mode === 'play') this.playSideOpacity = 1;
+          this.stopPlayFadeIn();
+          return;
+        }
+        this.playSideOpacity = steps[step++];
+      }, 45);
+      this._intervals.add(this._fadeTimer);
+    },
+    stopPlayFadeIn() {
+      if (!this._fadeTimer) return;
+      clearInterval(this._fadeTimer);
+      this._intervals.delete(this._fadeTimer);
+      this._fadeTimer = 0;
     },
     // 每次操作独立 ctx：generation 变化即视为过期（过期回调不得更新页面）
     makeCtx(myGen) {
@@ -3301,6 +3339,57 @@ export default {
         return { ok: false, stage: 'transport', message: (e && e.message) || String(e) };
       }
     },
+    homeBatchSize() {
+      if (this.tab === 'rcmd' && this.searchType === 'article') return 3;
+      const cols = (this.L && this.L.gridNext && this.L.gridNext.cols) ||
+        (this.L && this.L.num && this.L.num.cols) || 4;
+      return cols * 3;
+    },
+    spaceBatchSize() {
+      const cols = (this.L && this.L.numNext && this.L.numNext.mineCols) || 3;
+      return cols * 3;
+    },
+    resetScrollerLoadmore(refName) {
+      this.$nextTick(() => {
+        const el = this.$refs && this.$refs[refName];
+        if (el && typeof el.resetLoadmore === 'function') {
+          el.resetLoadmore();
+        }
+      });
+    },
+    async onHomeLoadMore() {
+      if (this.tab !== 'rcmd' || this.loading) return;
+      const now = Date.now();
+      if (now - (this._homeLoadMoreAt || 0) < 300) return;
+      this._homeLoadMoreAt = now;
+      const raw = this.homeRawItems;
+      if (!raw.length) return;
+      const step = this.homeBatchSize();
+      const cur = this.homeVisibleLimit > 0 ? this.homeVisibleLimit : step;
+      if (cur < raw.length) {
+        this.homeVisibleLimit = Math.min(raw.length, cur + step);
+        this.resetScrollerLoadmore('homeScroller');
+        return;
+      }
+      if (this.keyword) await this.loadMoreSearch();
+      else if (this.searchType === 'video') await this.loadMoreFromHot();
+      this.resetScrollerLoadmore('homeScroller');
+    },
+    async onHotLoadMore() {
+      if (this.tab !== 'hot' || this.loading || !this.hotItems.length) return;
+      const now = Date.now();
+      if (now - (this._hotLoadMoreAt || 0) < 300) return;
+      this._hotLoadMoreAt = now;
+      const step = this.homeBatchSize();
+      const cur = this.hotVisibleLimit > 0 ? this.hotVisibleLimit : step;
+      if (cur < this.hotItems.length) {
+        this.hotVisibleLimit = Math.min(this.hotItems.length, cur + step);
+        this.resetScrollerLoadmore('hotScroller');
+        return;
+      }
+      await this.loadMoreHot();
+      this.resetScrollerLoadmore('hotScroller');
+    },
     async loadTab(id, myGen) {
       const st = this.searchType;
       this.loading = true;
@@ -3323,16 +3412,32 @@ export default {
         return;
       }
       // 首屏也裁到列数整数倍，保证第一屏就是整行（4列网格）
-      const cols = this.L && this.L.gridNext ? this.L.gridNext.cols : this.L.num.cols;
+      const cols = (id === 'search' && st === 'article')
+        ? 1
+        : (this.L && this.L.gridNext ? this.L.gridNext.cols : this.L.num.cols);
       const first = trimToGridRows(r.items, cols);
-      if (id === 'rcmd') this.rcmdItems = first.items;
-      else if (id === 'hot') this.hotItems = first.items;
-      else if (id === 'search') this.searchResults[st] = first.items;
+      if (id === 'rcmd') {
+        this.rcmdItems = first.items;
+        this.homeVisibleLimit = this.homeBatchSize();
+      } else if (id === 'hot') {
+        this.hotItems = first.items;
+        this.hotVisibleLimit = this.homeBatchSize();
+      } else if (id === 'search') {
+        this.searchResults[st] = first.items;
+        this.homeVisibleLimit = this.homeBatchSize();
+      }
       this.statusText = '';
       logWarn('[bili] load ' + id + ' ok n=' + first.items.length +
         (first.trimmed ? ' trim=' + first.trimmed : ''));
     },
     async loadMoreHot() {
+      const step = this.homeBatchSize();
+      const cur = this.hotVisibleLimit > 0 ? this.hotVisibleLimit : step;
+      if (cur < this.hotItems.length) {
+        this.hotVisibleLimit = Math.min(this.hotItems.length, cur + step);
+        return;
+      }
+      if (this.hotNoMore) return;
       const myGen = ++this.gen;
       this.loading = true;
       this.statusText = '加载更多…';
@@ -3345,10 +3450,9 @@ export default {
         return;
       }
       const merged = appendDeduped(this.hotItems, r.items);
-      // 用户要求 m11950-3：加载更多后条目数必须能被列数整除，否则最后一行填不满。
-      // 只裁尾部（不重排），被裁掉的条目会在下一次「加载更多」时由新页补上。
       const cut = trimToGridRows(merged.items, this.L.num.cols);
       this.hotItems = cut.items;
+      this.hotVisibleLimit = Math.min(cut.items.length, cur + step);
       this.hotPn = this.hotPn + 1;
       this.hotNoMore = r.noMore || merged.added === 0;
       this.statusText = merged.added === 0 ? '没有更多了' : '';
@@ -3391,6 +3495,7 @@ export default {
       this.searchResults = { video: [], article: [], live: [] };
       this.searchPages = { video: 1, article: 1, live: 1 };
       this.searchNoMoreMap = { video: false, article: false, live: false };
+      this.homeVisibleLimit = this.homeBatchSize();
       this.statusText = '搜索「' + kw + '」…';
       if (this.tab !== 'rcmd') {
         this.tab = 'rcmd';
@@ -3399,11 +3504,17 @@ export default {
       await this.loadTab('search', myGen);
     },
     clearSearch() {
+      const myGen = ++this.gen;
       this.keyword = '';
       this.searchType = 'video';
+      this.tab = 'rcmd';
+      this.loading = false;
       this.statusText = '';
+      this.searchResults = { video: [], article: [], live: [] };
+      this.searchPages = { video: 1, article: 1, live: 1 };
+      this.searchNoMoreMap = { video: false, article: false, live: false };
+      this.homeVisibleLimit = this.homeBatchSize();
       if (!this.rcmdItems.length) {
-        const myGen = ++this.gen;
         this.loadTab('rcmd', myGen);
       }
     },
@@ -3425,19 +3536,30 @@ export default {
       if (id !== 'rcmd' && id !== 'hot' && id !== 'search') return;
       const myGen = ++this.gen;
       this.stopPoll();
-      if (id === 'rcmd') this.rcmdItems = [];
-      else if (id === 'hot') this.hotItems = [];
-      else {
+      if (id === 'rcmd') {
+        this.rcmdItems = [];
+        this.homeVisibleLimit = this.homeBatchSize();
+      } else if (id === 'hot') {
+        this.hotItems = [];
+        this.hotVisibleLimit = this.homeBatchSize();
+      } else {
         // 搜索刷新：保留关键词，当前类型重置分页重拉第一页（其它类型缓存保留）
         this.searchResults[this.searchType] = [];
         this.searchPages[this.searchType] = 1;
         this.searchNoMoreMap[this.searchType] = false;
+        this.homeVisibleLimit = this.homeBatchSize();
       }
       logWarn('[bili] refresh ' + id);
       await this.loadTab(id, myGen);
     },
     // 推荐列表耗尽（rcmd 匿名不可翻页，实测）→ 用热门后续底
     async loadMoreFromHot() {
+      const step = this.homeBatchSize();
+      const cur = this.homeVisibleLimit > 0 ? this.homeVisibleLimit : step;
+      if (cur < this.rcmdItems.length) {
+        this.homeVisibleLimit = Math.min(this.rcmdItems.length, cur + step);
+        return;
+      }
       if (this.moreNoMore) return;
       const myGen = ++this.gen;
       this.loading = true;
@@ -3455,6 +3577,7 @@ export default {
       // 同上：尾部裁到列数整数倍（用户要求 m11950-3）
       const cut = trimToGridRows(merged.items, this.L.num.cols);
       this.rcmdItems = cut.items;
+      this.homeVisibleLimit = Math.min(cut.items.length, cur + step);
       this.moreNoMore = r.noMore || merged.added === 0;
       this.statusText = merged.added === 0 ? '没有更多了' : '';
       logWarn('[bili] rcmd+hot 续底 +' + merged.added + ' total=' + this.rcmdItems.length + ' pn=' + this.hotMorePn +
@@ -3463,6 +3586,13 @@ export default {
     // 搜索翻页（search/type 支持 page；三分栏各自独立分页）
     async loadMoreSearch() {
       const st = this.searchType;
+      const list = this.searchResults[st] || [];
+      const step = this.homeBatchSize();
+      const cur = this.homeVisibleLimit > 0 ? this.homeVisibleLimit : step;
+      if (cur < list.length) {
+        this.homeVisibleLimit = Math.min(list.length, cur + step);
+        return;
+      }
       if (this.searchNoMoreMap[st] || !this.keyword) return;
       const myGen = ++this.gen;
       this.loading = true;
@@ -3485,9 +3615,10 @@ export default {
       this.searchPages[st] = r.page;
       this.searchNoMoreMap[st] = r.noMore;
       const merged = appendDeduped(this.searchResults[st], r.items);
-      // 同上：尾部裁到列数整数倍（用户要求 m11950-3）
-      const cut = trimToGridRows(merged.items, this.L.num.cols);
+      const cols = st === 'article' ? 1 : (this.L && this.L.gridNext ? this.L.gridNext.cols : this.L.num.cols);
+      const cut = trimToGridRows(merged.items, cols);
       this.searchResults[st] = cut.items;
+      this.homeVisibleLimit = Math.min(cut.items.length, cur + step);
       this.statusText = merged.added === 0 ? '没有更多了' : '';
       logWarn('[bili] search(' + st + ') page ' + r.page + ' +' + merged.added + ' total=' + cut.items.length +
         (cut.trimmed ? ' trim=' + cut.trimmed : ''));
@@ -3496,11 +3627,13 @@ export default {
     /* ---------- 搜索三分栏切换 / 图文 / 直播 ---------- */
     // 切换类型：有缓存零请求；有关键词且该类型为空 → 自动补拉首屏
     setSearchType(id) {
-      if (this.searchType === id) return;
+      if (this.searchType === id && this.tab === 'rcmd') return;
       const myGen = ++this.gen;
       this.loading = false;
       this.searchType = id;
+      this.homeVisibleLimit = this.homeBatchSize();
       this.statusText = '';
+      if (this.tab === 'hot') this.tab = 'rcmd';
       if (this.tab === 'rcmd') {
         if (this.keyword && !this.searchResults[id].length) {
           this.loadTab('search', myGen);
@@ -3522,12 +3655,11 @@ export default {
       return Object.assign({}, a || {}, b || {});
     },
     tabIcon(id, on) {
-      const dark = this.colorMode === 'dark';
-      if (id === 'rcmd') return dark ? (on ? icTabHomeDarkOn : icTabHomeDark) : (on ? icTabHomeOn : icTabHome);
-      if (id === 'hot') return dark ? (on ? icTabHotDarkOn : icTabHotDark) : (on ? icTabHotOn : icTabHot);
-      if (id === 'msg') return dark ? (on ? icTabMsgDarkOn : icTabMsgDark) : (on ? icTabMsgOn : icTabMsg);
-      if (id === 'mine') return dark ? (on ? icTabMineDarkOn : icTabMineDark) : (on ? icTabMineOn : icTabMine);
-      return dark ? (on ? icTabSetDarkOn : icTabSetDark) : (on ? icTabSetOn : icTabSet);
+      if (id === 'rcmd') return on ? icTabHomeDarkOn : icTabHomeDark;
+      if (id === 'hot') return on ? icTabHotDarkOn : icTabHotDark;
+      if (id === 'msg') return on ? icTabMsgDarkOn : icTabMsgDark;
+      if (id === 'mine') return on ? icTabMineDarkOn : icTabMineDark;
+      return on ? icTabSetDarkOn : icTabSetDark;
     },
     async onPickTheme(id) {
       this.themeId = id;
@@ -3582,6 +3714,7 @@ export default {
     },
     async selectMsgSession(sess) {
       if (!sess) return;
+      if (this.activeMsgKey !== sess.id) this.msgDraft = '';
       this.activeMsgKey = sess.id;
       const myMid = this.profile ? this.profile.mid : 0;
       this.msgStatus = '加载消息…';
@@ -3614,7 +3747,7 @@ export default {
       this.msgUnreadTotal = 0;
       this.msgStatus = '已全部标为已读';
     },
-    async onSendMsg() {
+    async onComposeMsg() {
       const sess = this.activeMsgSession;
       if (!sess || this.msgSending) return;
       const csrf = this.session && this.session.login ? this.session.login.bili_jct : '';
@@ -3625,11 +3758,32 @@ export default {
       }
       this.imBusy = true;
       try {
-        const r = await input.open({ value: '', placeholder: '发送私信给 ' + sess.name, maxlength: 200 });
-        const text = (r && r.confirmed && r.text ? r.text : '').trim();
-        if (!text) return;
-        this.msgSending = true;
-        this.msgStatus = '发送中…';
+        const r = await input.open({ value: this.msgDraft || '', placeholder: '发送私信给 ' + sess.name, maxlength: 200 });
+        if (r && r.confirmed) {
+          this.msgDraft = (r.text || '').trim();
+          this.msgStatus = '';
+        }
+      } finally {
+        this.imBusy = false;
+      }
+    },
+    async onSendMsg() {
+      const sess = this.activeMsgSession;
+      if (!sess || this.msgSending) return;
+      const csrf = this.session && this.session.login ? this.session.login.bili_jct : '';
+      const myMid = this.profile ? this.profile.mid : 0;
+      if (!csrf || !myMid) {
+        this.msgStatus = '请先登录';
+        return;
+      }
+      const text = (this.msgDraft || '').trim();
+      if (!text) {
+        this.msgStatus = '请先输入私信内容';
+        return;
+      }
+      this.msgSending = true;
+      this.msgStatus = '发送中…';
+      try {
         let wbiKeys = null;
         try {
           const w = await this.client.fetchWbiKeys();
@@ -3643,11 +3797,11 @@ export default {
           csrf: csrf,
           wbiKeys: wbiKeys
         });
-        this.msgSending = false;
         if (!res || !res.ok) {
           this.msgStatus = (res && res.message) || '发送失败';
           return;
         }
+        this.msgDraft = '';
         this.msgItems = this.msgItems.concat([{
           key: res.msgKey || ('local_' + Date.now()),
           seqno: '',
@@ -3659,7 +3813,6 @@ export default {
         sess.time = '刚刚';
         this.msgStatus = '';
       } finally {
-        this.imBusy = false;
         this.msgSending = false;
       }
     },
@@ -3731,12 +3884,14 @@ export default {
       this.loadReplies(r.article.aid, 12); // 评论首屏（专栏 type=12；不阻塞正文展示）
       logWarn('[bili] article open aid=' + r.article.aid + ' blocks=' + r.article.blocks.length);
     },
-    // 返回图文列表（无播放会话，仅取消图文/评论在途请求）
+    // 返回图文列表（无播放会话，仅取消图文/评论在途请求；BiliNext 搜索与图文都在 rcmd 页内）
     onBackArticle() {
       const myGen = ++this.gen;
       this.commentsOpen = false;
       this.mode = 'browse';
-      this.tab = 'search';
+      if (!this.tab || this.tab === 'search' || this.tab === 'qr') {
+        this.tab = 'rcmd';
+      }
     },
 
     /* ---------- 播放 ---------- */
@@ -3826,6 +3981,7 @@ export default {
        * （互动视频同稿换片段不算「新视频」）。 */
       this.cc.on = false;
       this.mode = 'play';
+      this.startPlayFadeIn();
       // 换视频即清空上一条的评论上下文
       this.replies = [];
       this.replyStatus = '';
@@ -3908,6 +4064,7 @@ export default {
       this.play.state = 'playing';
       this.play.note = '';
       this.stopLoadingAnim();
+      this.syncChromeForState();
       /* 起播成功 → 立刻开始屏幕保活（缺陷 C）。
        * 必须在这里而不是"第一帧之后"：起播本身就可能要几秒，且暂停态同样要保活
        * （用户按暂停思考时屏幕变黑同样会触发 600s 背光断电）。 */
@@ -5311,6 +5468,7 @@ export default {
       this.play.state = 'playing';
       this.play.note = '';
       this.stopLoadingAnim();
+      this.syncChromeForState();
       this.play.positionMs = 0;
       this.play.frames = 0;
       this._avRecoverCount = 0;
@@ -6990,6 +7148,7 @@ export default {
       const ratio = seekRatioFromValue(v, this.seekBarMax);
       if (ratio == null) return;
       this.seekDragMs = Math.round(dur * ratio);
+      this.clearAutoHide();
     },
     // 松手：change 的参数就是落点，不再需要"再取一次触点"去纠偏 ——
     // 旧 DOM 版必须重取，是因为 falcon 的 touchmove 快滑会丢事件（实测 x=100→420
@@ -7007,7 +7166,10 @@ export default {
       }
       const target = this.seekDragMs;
       this.seekDragMs = null;
-      if (target == null) return;
+      if (target == null) {
+        this.scheduleAutoHide();
+        return;
+      }
       /* 250ms 内再来的 release 直接顶掉前一次（不叠加、不排队两套）。 */
       if (this._seekDebounceT) {
         clearTimeout(this._seekDebounceT);
@@ -7026,6 +7188,7 @@ export default {
         );
       }, SEEK_DEBOUNCE_MS);
       this._timers.add(this._seekDebounceT);
+      this.scheduleAutoHide();
     },
     /* 绝对定位（拖动结束/点击轨道时用）。P1-7 修复：直接下发目标毫秒。
      *
@@ -7129,6 +7292,7 @@ export default {
       this.play.state = 'playing';
       this.play.note = '';
       this.play.positionMs = pos;
+      this.syncChromeForState();
       /* 【3.6.4】重开等于换了一条新管线：字幕锚点必须立刻钉到新落点。
        * 以前这里只写 play.positionMs，靠下一 tick 重建锚点；但 startPoll 的首个
        * tick 要 1s 后才跑，这 1s 里 250ms 字幕钟一直在用**旧会话**的锚点外推，
@@ -7524,6 +7688,8 @@ export default {
       const myGen = ++this.gen;
       this.stopPoll();
       this.stopLoadingAnim();
+      this.stopPlayFadeIn();
+      this.clearSpaceChunkTimers();
       this.clearAutoHide();
       this.closeComments();
       this._timers.forEach((t) => clearTimeout(t));
@@ -7600,6 +7766,8 @@ export default {
       const closeGen = ++this.gen;
       this.stopPoll();
       this.stopLoadingAnim();
+      this.stopPlayFadeIn();
+      this.clearSpaceChunkTimers();
       this.clearAutoHide();
       this.closeComments();
       this._timers.forEach((t) => clearTimeout(t));
@@ -7657,6 +7825,8 @@ export default {
       const myGen = ++this.gen;
       this.mode = 'space';
       this._spaceCache = {};
+      this._spaceAllItems = [];
+      this.spaceAllCount = 0;
       this.space = {
         mid: mid,
         name: o.name || ('UP ' + mid),
@@ -7668,7 +7838,7 @@ export default {
         archiveCount: 0,
         likeNum: 0,
         official: '',
-        order: 'dynamic',
+        order: 'pubdate',
         items: [],
         pn: 1,
         total: 0,
@@ -7682,7 +7852,7 @@ export default {
       logWarn('[bili] space open mid=' + mid);
       await Promise.all([
         this.loadSpaceCard(mid, myGen),
-        this.loadSpaceVideos(mid, 1, 'dynamic', myGen, false)
+        this.loadSpaceVideos(mid, 1, 'pubdate', myGen, false)
       ]);
     },
     async loadSpaceCard(mid, myGen) {
@@ -7693,7 +7863,7 @@ export default {
         logWarn('[bili] space card fail mid=' + mid + ' stage=' + r.stage + ' msg=' + r.message);
         return;
       }
-      this.space = Object.assign({}, this.space, {
+      Object.assign(this.space, {
         name: r.name || this.space.name,
         face: r.face || this.space.face,
         sign: r.sign || '',
@@ -7743,6 +7913,39 @@ export default {
       }
       return r;
     },
+    clearSpaceChunkTimers() {
+      if (this._spaceChunkTimer) {
+        clearTimeout(this._spaceChunkTimer);
+        this._spaceChunkTimer = null;
+      }
+      if (this._mySpaceChunkTimer) {
+        clearTimeout(this._mySpaceChunkTimer);
+        this._mySpaceChunkTimer = null;
+      }
+    },
+    /* 切栏优先在下一帧就地复用现有节点（配合 index key 避免整批销毁/重建），首屏只挂载 3 行，下滑继续加载。 */
+    applySpaceItemsChunked(spaceKey, fullItems, myGen, timerKey) {
+      if (this[timerKey]) {
+        clearTimeout(this[timerKey]);
+        this[timerKey] = null;
+      }
+      const list = Array.isArray(fullItems) ? fullItems : [];
+      this['_' + spaceKey + 'AllItems'] = list;
+      this[spaceKey + 'AllCount'] = list.length;
+      const limit = Math.min(list.length, this.spaceBatchSize());
+      const initialSlice = list.slice(0, limit);
+      const runSwap = () => {
+        const target = this[spaceKey];
+        if (this.gen !== myGen || !target) {
+          this[timerKey] = null;
+          return;
+        }
+        target.items = initialSlice;
+        this[timerKey] = null;
+        this.resetScrollerLoadmore(spaceKey === 'space' ? 'spaceScroller' : 'mySpaceScroller');
+      };
+      this[timerKey] = setTimeout(runSwap, 16);
+    },
     async loadSpaceVideos(mid, pn, order, myGen, append) {
       this.space.loading = true;
       this.space.status = append ? '加载更多…' : '加载中…';
@@ -7755,8 +7958,16 @@ export default {
           logWarn('[bili] space dynamic fail mid=' + mid + ' ' + this.space.status);
           return;
         }
-        const merged = append ? appendDeduped(this.space.items, r.items) : { items: r.items, added: r.items.length };
-        this.space.items = merged.items;
+        const prevAll = append ? (this._spaceAllItems || this.space.items) : [];
+        const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
+        if (append) {
+          this._spaceAllItems = merged.items;
+          this.spaceAllCount = merged.items.length;
+          const nextCount = Math.min(merged.items.length, this.space.items.length + this.spaceBatchSize());
+          this.space.items = merged.items.slice(0, nextCount);
+        } else {
+          this.applySpaceItemsChunked('space', merged.items, myGen, '_spaceChunkTimer');
+        }
         this.space.dynamicOffset = r.offset || '';
         this.space.noMore = r.noMore || (append && merged.added === 0);
         this.space.status = (append && merged.added === 0) ? '没有更多了' : '';
@@ -7778,9 +7989,17 @@ export default {
         logWarn('[bili] space videos fail mid=' + mid + ' order=' + order + ' pn=' + pn + ' ' + this.space.status);
         return;
       }
-      const merged = append ? appendDeduped(this.space.items, r.items) : { items: r.items, added: r.items.length };
+      const prevAll = append ? (this._spaceAllItems || this.space.items) : [];
+      const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
       const cut = trimToGridRows(merged.items, this.L.num.cols);
-      this.space.items = cut.items;
+      if (append) {
+        this._spaceAllItems = cut.items;
+        this.spaceAllCount = cut.items.length;
+        const nextCount = Math.min(cut.items.length, this.space.items.length + this.spaceBatchSize());
+        this.space.items = cut.items.slice(0, nextCount);
+      } else {
+        this.applySpaceItemsChunked('space', cut.items, myGen, '_spaceChunkTimer');
+      }
       this.space.pn = r.pn;
       this.space.total = r.total || this.space.total;
       this.space.noMore = r.noMore || (append && merged.added === 0);
@@ -7801,14 +8020,17 @@ export default {
       const cached = this._spaceCache && this._spaceCache[order];
       if (cached && Array.isArray(cached.items) && cached.items.length) {
         this.space.loading = false;
-        this.space.items = cached.items;
         this.space.pn = cached.pn || 1;
         this.space.total = cached.total || this.space.total;
         this.space.dynamicOffset = cached.dynamicOffset || '';
         this.space.noMore = cached.noMore === true;
         this.space.status = '';
+        this.applySpaceItemsChunked('space', cached.items, myGen, '_spaceChunkTimer');
         return;
       }
+      this.clearSpaceChunkTimers();
+      this._spaceAllItems = [];
+      this.spaceAllCount = 0;
       this.space.items = [];
       this.space.pn = 1;
       this.space.dynamicOffset = '';
@@ -7819,6 +8041,8 @@ export default {
       if (this.mode !== 'space' || !(this.space.mid > 0) || this.space.loading) return;
       const myGen = ++this.gen;
       if (this._spaceCache) delete this._spaceCache[this.space.order];
+      this._spaceAllItems = [];
+      this.spaceAllCount = 0;
       this.space.items = [];
       this.space.pn = 1;
       this.space.noMore = false;
@@ -7829,6 +8053,25 @@ export default {
       if (this.mode !== 'space' || !(this.space.mid > 0) || this.space.loading || this.space.noMore) return;
       const myGen = ++this.gen;
       this.loadSpaceVideos(this.space.mid, this.space.pn + 1, this.space.order, myGen, true);
+    },
+    async onSpaceLoadMore() {
+      if (this.mode !== 'space' || !(this.space.mid > 0) || this.space.loading) return;
+      const now = Date.now();
+      if (now - (this._spaceLoadMoreAt || 0) < 300) return;
+      this._spaceLoadMoreAt = now;
+      const all = this._spaceAllItems || [];
+      const cur = this.space.items.length;
+      if (cur < all.length) {
+        const nextCount = Math.min(all.length, cur + this.spaceBatchSize());
+        this.space.items = all.slice(0, nextCount);
+        this.resetScrollerLoadmore('spaceScroller');
+        return;
+      }
+      if (!this.space.noMore) {
+        const myGen = ++this.gen;
+        await this.loadSpaceVideos(this.space.mid, this.space.pn + 1, this.space.order, myGen, true);
+      }
+      this.resetScrollerLoadmore('spaceScroller');
     },
     async onToggleFollow() {
       if (this.space.followBusy || !(this.space.mid > 0)) return;
@@ -8020,6 +8263,8 @@ export default {
     },
     resetMySpace() {
       this._mySpaceCache = {};
+      this._mySpaceAllItems = [];
+      this.mySpaceAllCount = 0;
       this.mySpace = emptyMySpace();
     },
     mySpaceItemMeta(it) {
@@ -8071,7 +8316,7 @@ export default {
         logWarn('[bili] mySpace card fail mid=' + mid + ' stage=' + r.stage + ' msg=' + r.message);
         return;
       }
-      this.mySpace = Object.assign({}, this.mySpace, {
+      Object.assign(this.mySpace, {
         mid: mid,
         cardLoaded: true,
         name: r.name || this.mySpace.name,
@@ -8095,8 +8340,16 @@ export default {
           logWarn('[bili] mySpace dynamic fail: ' + this.mySpace.status);
           return;
         }
-        const merged = append ? appendDeduped(this.mySpace.items, r.items) : { items: r.items, added: r.items.length };
-        this.mySpace.items = merged.items;
+        const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
+        const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
+        if (append) {
+          this._mySpaceAllItems = merged.items;
+          this.mySpaceAllCount = merged.items.length;
+          const nextCount = Math.min(merged.items.length, this.mySpace.items.length + this.spaceBatchSize());
+          this.mySpace.items = merged.items.slice(0, nextCount);
+        } else {
+          this.applySpaceItemsChunked('mySpace', merged.items, myGen, '_mySpaceChunkTimer');
+        }
         this.mySpace.dynamicOffset = r.offset || '';
         this.mySpace.noMore = r.noMore || (append && merged.added === 0);
         this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
@@ -8124,9 +8377,17 @@ export default {
           logWarn('[bili] cloud history fail: ' + this.mySpace.status);
           return;
         }
-        const merged = append ? appendDeduped(this.mySpace.items, r.items) : { items: r.items, added: r.items.length };
+        const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
+        const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
         const cut = trimToGridRows(merged.items, this.L.num.cols);
-        this.mySpace.items = cut.items;
+        if (append) {
+          this._mySpaceAllItems = cut.items;
+          this.mySpaceAllCount = cut.items.length;
+          const nextCount = Math.min(cut.items.length, this.mySpace.items.length + this.spaceBatchSize());
+          this.mySpace.items = cut.items.slice(0, nextCount);
+        } else {
+          this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
+        }
         this.mySpace.historyCursor = r.cursor;
         this.mySpace.noMore = r.noMore || (append && merged.added === 0);
         this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
@@ -8149,9 +8410,17 @@ export default {
         logWarn('[bili] mySpace videos fail order=' + order + ' ' + this.mySpace.status);
         return;
       }
-      const merged = append ? appendDeduped(this.mySpace.items, r.items) : { items: r.items, added: r.items.length };
+      const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
+      const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
       const cut = trimToGridRows(merged.items, this.L.num.cols);
-      this.mySpace.items = cut.items;
+      if (append) {
+        this._mySpaceAllItems = cut.items;
+        this.mySpaceAllCount = cut.items.length;
+        const nextCount = Math.min(cut.items.length, this.mySpace.items.length + this.spaceBatchSize());
+        this.mySpace.items = cut.items.slice(0, nextCount);
+      } else {
+        this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
+      }
       this.mySpace.pn = r.pn;
       this.mySpace.total = r.total || this.mySpace.total;
       this.mySpace.noMore = r.noMore || (append && merged.added === 0);
@@ -8172,14 +8441,18 @@ export default {
       const cached = this._mySpaceCache && this._mySpaceCache[order];
       if (cached && Array.isArray(cached.items) && cached.items.length) {
         this.mySpace.loading = false;
-        this.mySpace.items = cached.items;
         this.mySpace.pn = cached.pn || 1;
         this.mySpace.total = cached.total || this.mySpace.total;
+        this.mySpace.dynamicOffset = cached.dynamicOffset || '';
         this.mySpace.historyCursor = cached.historyCursor || null;
         this.mySpace.noMore = cached.noMore === true;
         this.mySpace.status = '';
+        this.applySpaceItemsChunked('mySpace', cached.items, myGen, '_mySpaceChunkTimer');
         return;
       }
+      this.clearSpaceChunkTimers();
+      this._mySpaceAllItems = [];
+      this.mySpaceAllCount = 0;
       this.mySpace.items = [];
       this.mySpace.pn = 1;
       this.mySpace.historyCursor = null;
@@ -8192,6 +8465,8 @@ export default {
       const myGen = ++this.gen;
       const order = this.mySpace.order || 'pubdate';
       if (this._mySpaceCache) delete this._mySpaceCache[order];
+      this._mySpaceAllItems = [];
+      this.mySpaceAllCount = 0;
       this.mySpace.items = [];
       this.mySpace.pn = 1;
       this.mySpace.historyCursor = null;
@@ -8204,6 +8479,26 @@ export default {
       if (!(mid > 0) || this.mySpace.loading || this.mySpace.noMore) return;
       const myGen = ++this.gen;
       this.loadMySpaceList(mid, this.mySpace.order || 'pubdate', myGen, true);
+    },
+    async onMySpaceLoadMore() {
+      const mid = this.profile && Math.floor(Number(this.profile.mid) || 0);
+      if (!(mid > 0) || this.mySpace.loading) return;
+      const now = Date.now();
+      if (now - (this._mySpaceLoadMoreAt || 0) < 300) return;
+      this._mySpaceLoadMoreAt = now;
+      const all = this._mySpaceAllItems || [];
+      const cur = this.mySpace.items.length;
+      if (cur < all.length) {
+        const nextCount = Math.min(all.length, cur + this.spaceBatchSize());
+        this.mySpace.items = all.slice(0, nextCount);
+        this.resetScrollerLoadmore('mySpaceScroller');
+        return;
+      }
+      if (!this.mySpace.noMore) {
+        const myGen = ++this.gen;
+        await this.loadMySpaceList(mid, this.mySpace.order || 'pubdate', myGen, true);
+      }
+      this.resetScrollerLoadmore('mySpaceScroller');
     },
     onTapMineLogout() {
       if (!this.profile) return;
@@ -8604,6 +8899,8 @@ export default {
       this.gen++;
       this.stopPoll();
       this.stopLoadingAnim();
+      this.stopPlayFadeIn();
+      this.clearSpaceChunkTimers();
       this.ui.chrome = true; // 下次进播放页默认展开控件
       this.ui.side = false;  // 沉浸态是"这一次播放"的状态，离开就复位（回列表还是三列）
       this.ui.frame = 0;
@@ -9446,7 +9743,7 @@ export default {
         // 图文页取证窗口：外部 capture 取图用（3s 足够一次 adb pull）
         await this.sleep(3000);
         this.onBackArticle();
-        ensure(this.mode === 'browse' && this.tab === 'search', '图文返回失败');
+        ensure(this.mode === 'browse' && this.tab === 'rcmd', '图文返回失败');
         this.setSearchType('video');
         await this.sleep(300);
 

@@ -28,6 +28,7 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $ev = Join-Path $root 'profiles\evidence'
 $prefsDir = "/userdisk/miniapp/data/mini_app/pkg/$appid/data/sharedpreferences"
 $seedFile = Join-Path $root '.deploy\preferences.json'
+$backupPrefs = Join-Path $root '.deploy\device_preferences.json'
 $wait = if ($Autotest) { 45 } else { 12 }   # 慢网络下自检全程可达 40s+（单请求上界 15s）
 New-Item -ItemType Directory -Force -Path $ev | Out-Null
 
@@ -38,11 +39,40 @@ function Pull-Capture([string]$remote, [string]$local) {
   if (Test-Path $local) { Write-Host "evidence: $local" } else { Write-Host "MISSING: $local" -ForegroundColor Yellow }
 }
 
+function Pull-Quiet([string]$remote, [string]$local) {
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  & $adb pull $remote $local 2>&1 | Out-Null
+  $ErrorActionPreference = $prevEap
+}
+
+function Backup-DevicePrefs {
+  New-Item -ItemType Directory -Force -Path (Split-Path $backupPrefs) | Out-Null
+  Remove-Item -Force $backupPrefs -ErrorAction SilentlyContinue
+  Pull-Quiet "$prefsDir/preferences.json" $backupPrefs
+  if (Test-Path $backupPrefs) {
+    Write-Host "已备份设备登录态与设置 → $backupPrefs"
+  }
+}
+
 function Push-Seed([string]$mode) {
-  node (Join-Path $root 'tools\seed_settings.js') $mode | Out-Null
+  # 优先从设备拉取最新 preferences.json；若不存在则复用安装前备份，避免覆盖登录凭据(bvp_session)
+  New-Item -ItemType Directory -Force -Path (Split-Path $backupPrefs) | Out-Null
+  $livePrefs = Join-Path $root '.deploy\live_preferences.json'
+  Remove-Item -Force $livePrefs -ErrorAction SilentlyContinue
+  Pull-Quiet "$prefsDir/preferences.json" $livePrefs
+  $mergeSrc = if (Test-Path $livePrefs) { $livePrefs } elseif (Test-Path $backupPrefs) { $backupPrefs } else { '' }
+  if ($mergeSrc) {
+    node (Join-Path $root 'tools\seed_settings.js') $mode --merge $mergeSrc | Out-Null
+  } else {
+    node (Join-Path $root 'tools\seed_settings.js') $mode | Out-Null
+  }
   & $adb shell "mkdir -p $prefsDir" | Out-Null
-  & $adb push $seedFile "$prefsDir/preferences.json" | Out-Null
-  Write-Host "seed autotest=$mode → $prefsDir/preferences.json"
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  & $adb push $seedFile "$prefsDir/preferences.json" 2>&1 | Out-Null
+  $ErrorActionPreference = $prevEap
+  Write-Host "seed autotest=$mode (preserved session) → $prefsDir/preferences.json"
 }
 
 Step '1/7 设备'
@@ -58,6 +88,7 @@ python (Join-Path $root 'tools\inspect_elf.py') (Join-Path $root 'libs\libjsapi_
 python (Join-Path $root 'tools\inspect_elf.py') (Join-Path $root 'libs\libjsapi_httpjson.so') | Select-Object -Last 5
 
 Step '3/7 安装（ret:0 校验）'
+Backup-DevicePrefs
 & $adb push $amr.FullName /tmp/bili_app.amr
 $ins = & $adb shell "miniapp_cli install /tmp/bili_app.amr"
 $ins

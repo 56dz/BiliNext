@@ -4762,9 +4762,9 @@ async function main() {
      * 左列不再需要 38px 的简介滚动区。 */
     assert.strictEqual(L.play.videoH, 266);
     assert.strictEqual(L.play.seekH, 0);
-    assert.strictEqual(L.play.barH, 30);
+    assert.strictEqual(L.play.barH, 0);
     assert.strictEqual(L.play.ctrlH, 34);
-    assert.strictEqual(L.play.infoH, 128);
+    assert.strictEqual(L.play.infoH, 158);
     assert.strictEqual(L.play.btnsH, 74);
     /* 左列四段必须严格吃掉视口高 —— 少一段就会在底部留黑，多一段就把
      * 按钮区顶出屏幕（.pleft 是 column 且不滚）。 */
@@ -4787,7 +4787,7 @@ async function main() {
     assert.strictEqual(L.play.barH + L.play.infoH + L.play.ctrlH + L.play.btnsH, 280);
     /* 右列只剩评论体 + 输入框，两段仍要正好吃掉视口高。 */
     assert.strictEqual(L.play.rightBodyH + L.play.rightInputH, 280);
-    assert.ok(L.play.barH > 0, '左列进度条必须有高度');
+    assert.strictEqual(L.play.barH, 0, '侧边进度条已移除');
     // 首页网格：5 列必须真正塞进内容区（这是「右侧 184px 黑边」的根因）
     assert.strictEqual(L.grid.cols, 5);
     assert.ok(L.grid.padLeft + L.grid.width <= L.content.width,
@@ -4944,7 +4944,7 @@ async function main() {
       const h = cases[i][1];
       const num = lay.layoutStyles(lay.buildLayout(w, h)).num;
       assert.strictEqual(num.seekH, 0, '中列已没有控制条段（进度条搬去右列）');
-      assert.ok(num.barH > 0, 'num.barH 必须存在（右列顶部常驻进度条）');
+      assert.strictEqual(num.barH, 0, '侧边进度条已移除');
       const b = pc.planBands({
         totalH: num.height, chrome: true, cc: true,
         barH: 0, topH: 0, ccH: pc.CC_BAND_H
@@ -5177,7 +5177,8 @@ async function main() {
     assert.ok(!/playFull/.test(vue), 'playFull 必须彻底消失（连注释都不许留）');
     assert.ok(!/class="fsp/.test(vue) && !/fsPanel/.test(vue) && !/setFullscreen/.test(vue),
       '全屏面板 / 尺寸计算 / 状态机全部下线');
-    assert.ok(/<div v-if="!isLivePlay" class="pright-bar"/.test(vue), '进度条仍然常驻右列顶部');
+    assert.ok(!/class="pright-bar"/.test(vue), '侧边进度条已移除');
+    assert.ok(/<div v-if="popupBarVisible" class="poverlay-bar"/.test(vue), '仅保留视频下方弹出进度条');
   });
 
   test('device: coverFrameFor 计算正确（能力保留，第二十八轮起全屏不再启用）', () => {
@@ -5214,23 +5215,16 @@ async function main() {
      * 作废 —— 中列不再有任何控件像素，也就不存在擦不掉的残留。
      * 这一条守三件事：① 条在评论区内部、列表之上；② 不跟 ui.chrome 联动；
      * ③ 条高来自 layout（playBar / num.barH），不是写死 px。 */
-    assert.ok(/<div v-if="!isLivePlay" class="pright-bar" :style="(?:\[|s2\()rightBarStyle/.test(vue),
-      '进度条必须常驻评论区顶部（直播态没有进度条）');
-    assert.ok(/rightBarStyle\(\)\s*\{\s*return this\.L\.playBar;/.test(vue),
-      '条高必须来自 layout 的 playBar');
-    assert.ok(/\.pright-bar\s*\{[\s\S]{0,400}(@nav-background|#101319)/.test(less),
-      '.pright-bar 必须是不透明右列底色（背后没有画面可透）');
+    assert.ok(!/class="pright-bar"/.test(vue), '侧边进度条已移除');
+    assert.ok(/<div v-if="popupBarVisible" class="poverlay-bar"/.test(vue), '仅保留视频下方弹出进度条');
+    assert.ok(/class="pob-btn" :style="themeStyles\.accentBg"/.test(vue), '视频下方暂停按钮随主题配色');
     assert.ok(!/bar-hole/.test(vue) && !/ctrlBarStyle/.test(vue),
       '中列那条控制条 / hole / ctrlBarStyle 必须一起删干净');
     assert.ok(!/class="pmid-tap"/.test(vue), '不许退回普通透明 div 占位');
-    /* 顺序：进度条 → 分P页签 → 评论列表。顺序反了就是「跟着评论一起滚」。 */
-    const iBar = vue.indexOf('class="pright-bar"');
     const iTabs = vue.indexOf('class="ep-tabs"');
     const iBody = vue.indexOf('class="pright-body"');
-    assert.ok(iBar > 0 && iBar < iTabs && iTabs < iBody,
-      '进度条必须在页签与列表之前（固定不滚）');
-    assert.ok(!/ui\.chrome/.test(vue.slice(iBar, iBar + 400)),
-      '进度条显隐不许跟控件收起联动');
+    assert.ok(iTabs > 0 && iTabs < iBody,
+      '顺序必须严格是 分P页签 → 评论区');
 
     /* 几何恒定：videoBoxStyle / stageStyle 不许再跟着 chromeBarVisible 变，
      * 否则 280 洞 + 32 条 = 312 撑出中列，与 native 的 280 矩形不再同源。 */
@@ -5285,7 +5279,7 @@ async function main() {
     assert.strictEqual(
       pc.canAutoHide('playing', { chrome: true, busy: true }), false,
       '拖进度条 / 互动题面期间不许打断');
-    assert.strictEqual(pc.AUTO_HIDE_MS, 5000, '用户明确要求 5 秒');
+    assert.strictEqual(pc.AUTO_HIDE_MS, 3000, '用户明确要求 3 秒');
   });
 
   test('play_chrome: videoReserve 是页面与起播两条路径的唯一口径', () => {
@@ -6540,8 +6534,8 @@ async function main() {
     /* 左列控制条：播放 / -10s / +10s / 字幕（全屏键 3.5.13 移除） */
     assert.ok(/onSeekStep\(-10000\)/.test(vue) && /onSeekStep\(10000\)/.test(vue), '±10s 跳转');
     assert.ok(/onToggleFullscreen/.test(vue) && /class="pob-fs"/.test(vue), '弹出进度条必须包含全屏按钮');
-    assert.ok(/class="pright-bar"/.test(vue) && !/cb-fs/.test(vue),
-      '右列/左列那条只有进度条本体，不许再有全屏键');
+    assert.ok(!/class="pright-bar"/.test(vue) && !/cb-fs/.test(vue),
+      '侧边进度条已移除，只保留视频下方弹出进度条');
     assert.ok(/AUTO_HIDE_MS/.test(vue), '自动收起用统一常量');
   });
 
@@ -6576,22 +6570,17 @@ async function main() {
     /* 【3.5.32】进度条搬到左列（用户 m02342-1：要压在播放键/±10s/字幕那一排上方）。
      * 类名仍叫 pright-bar（历史名，改它要连带 diag/less/多轮断言），
      * 但它现在的父级是 .pleft，位置断言改看左列。 */
-    assert.ok(/<div v-if="!isLivePlay" class="pright-bar"/.test(vue),
-      '进度条常驻（显隐只由直播态决定，跟 ui.chrome 无关）');
-    const iLeft = vue.indexOf('v-if="mode === \'play\'" class="pleft"');
-    const iBar = vue.indexOf('class="pright-bar"');
-    const iCtrl = vue.indexOf('class="pleft-ctrl"');
-    assert.ok(iLeft > 0 && iBar > iLeft && iCtrl > iBar,
-      '进度条必须排在左列容器之后、控制条之前（用户要求它在播放键正上方）');
+    assert.ok(!/class="pright-bar"/.test(vue), '侧边进度条已移除');
+    assert.ok(/<div v-if="popupBarVisible" class="poverlay-bar"/.test(vue), '仅保留视频下方弹出进度条');
     assert.ok(!/class="pright"[\s\S]{0,4000}?class="pright-bar"/.test(vue),
       '右列里不许再出现进度条');
     /* 轨道宽同源：原生控件宽度来自 barSlots → seekMetrics(左列宽) */
     assert.ok(/barSlots\(\) \{[\s\S]{0,160}seekMetrics\(this\.L\.num\.left\)/.test(vue),
       '轨道宽必须按进度条所在列（左列）的宽算');
-    assert.ok(/<seekbar[\s\S]{0,240}?:style="trackStyle"/.test(vue),
-      '原生 seekbar 的宽度必须走 trackStyle');
-    assert.ok(/trackStyle\(\) \{[\s\S]{0,80}?this\.seekTrackW/.test(vue),
-      'trackStyle 必须用 seekTrackW（= seekMetrics(右列宽)）');
+    assert.ok(/<seekbar[\s\S]{0,240}?:style="overlayTrackStyle"/.test(vue),
+      '原生 seekbar 的宽度必须走 overlayTrackStyle');
+    assert.ok(/overlayTrackStyle\(\) \{[\s\S]{0,120}?this\.midW/.test(vue),
+      'overlayTrackStyle 必须基于 midW 计算');
     assert.ok(/onBarTap/.test(vue), 'onBarTap 保留（全屏面板与互动面板仍在用）');
     assert.ok(/const isCc = tag === 'cc'/.test(vue),
       '字幕带出现/消失是唯一允许改矩形的原因');
@@ -6938,8 +6927,8 @@ async function main() {
       '播放键要恒粉（参考系统播放器的 play-btn 底不随播放状态变）');
     assert.ok(/\.pctrl-btn\s*\{[\s\S]*?background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.08\)/.test(less),
       '左列控制键统一 8% 白底板（选中态才换品牌粉）');
-    assert.ok(/<seekbar[\s\S]{0,240}?:style="trackStyle"/.test(vue) && /trackStyle\(\) \{[\s\S]{0,80}?this\.seekTrackW/.test(vue),
-      '控件宽度必须来自 seekTrackW（右列宽算出来的轨道宽）');
+    assert.ok(/<seekbar[\s\S]{0,240}?:style="overlayTrackStyle"/.test(vue) && /overlayTrackStyle\(\) \{/.test(vue),
+      '视频下方弹出进度条宽度必须来自 overlayTrackStyle');
 
     /* ③ 字幕带：参考系统播放器没有 CC，对齐它的文字层（纯白、单行、10px 边距） */
     const ccMl = pxOfSel('cc-text', 'margin-left');
@@ -7441,29 +7430,34 @@ async function main() {
   });
 
   // ---------------- BiliNext: theme / message / responsive grid ----------------
-  test('BiliNext theme: 预设主题(默认樱花粉/浅色白底)、深浅切换与三档磨砂通透度', async () => {
+  test('BiliNext theme: 预设主题(默认樱花粉/深色OLED)、三档磨砂通透度与影院播放态', async () => {
     const th = await import('../src/services/theme.js');
     assert.strictEqual(th.DEFAULT_THEME_ID, 'pink');
     assert.strictEqual(th.DEFAULT_FROST_ID, 'standard');
-    assert.strictEqual(th.DEFAULT_COLOR_MODE, 'light');
+    assert.strictEqual(th.DEFAULT_COLOR_MODE, 'dark');
     assert.strictEqual(th.THEME_PRESETS.length, 6);
-    const lightTheme = th.buildTheme('pink', 'standard');
-    assert.strictEqual(lightTheme.colorMode, 'light');
-    assert.strictEqual(lightTheme.styles.page.backgroundColor, '#FFFFFF');
-    assert.strictEqual(lightTheme.styles.text.color, '#111827');
-    assert.strictEqual(lightTheme.styles.playCard.backgroundColor, '#EDF0F5');
-    assert.strictEqual(lightTheme.styles.playPill.backgroundColor, '#D6DCE6');
-    const b = th.buildTheme('cyan', 'deep', 'dark');
+    const darkTheme = th.buildTheme('pink', 'standard');
+    assert.strictEqual(darkTheme.colorMode, 'dark');
+    assert.strictEqual(darkTheme.styles.page.backgroundColor, '#000000');
+    assert.strictEqual(darkTheme.styles.text.color, '#FFFFFF');
+    assert.strictEqual(darkTheme.styles.playPanel.backgroundColor, '#0B0D12');
+    assert.strictEqual(darkTheme.styles.playText.color, '#F3F5F9');
+    assert.strictEqual(darkTheme.styles.playTextDim.color, '#8A94A6');
+    assert.strictEqual(darkTheme.styles.playUpText.color, '#FB7299');
+    assert.strictEqual(darkTheme.styles.playPill.backgroundColor, 'rgba(255, 255, 255, 0.08)');
+    assert.strictEqual(darkTheme.styles.playCommentRow.borderBottomColor, 'rgba(255, 255, 255, 0.07)');
+    const b = th.buildTheme('cyan', 'deep', 'light');
     assert.strictEqual(b.accent, '#38BDF8');
+    assert.strictEqual(b.styles.playUpText.color, '#38BDF8');
     assert.strictEqual(b.frostLabel, '深邃');
     assert.strictEqual(b.colorMode, 'dark');
     assert.strictEqual(b.styles.page.backgroundColor, '#000000');
     assert.strictEqual(b.styles.text.color, '#FFFFFF');
-    assert.strictEqual(b.styles.playCard.backgroundColor, '#1E2430');
-    assert.strictEqual(b.styles.playPill.backgroundColor, '#3B4454');
+    assert.strictEqual(b.styles.playPanel.backgroundColor, '#0B0D12');
+    assert.strictEqual(b.styles.playPill.backgroundColor, 'rgba(255, 255, 255, 0.08)');
     assert.strictEqual(b.styles.accentBg.backgroundColor, '#38BDF8');
     assert.deepStrictEqual(th.normalizeThemePref({ themeId: 'bad', frostId: 'bad', colorMode: 'bad' }),
-      { themeId: 'pink', frostId: 'standard', colorMode: 'light' });
+      { themeId: 'pink', frostId: 'standard', colorMode: 'dark' });
   });
 
   test('BiliNext dynamic: 空间/全部动态解析与分页游标', async () => {
@@ -7550,6 +7544,18 @@ async function main() {
       assert.ok(g.cols >= c.minCols, `${c.w}x${c.h} cols=${g.cols} < ${c.minCols}`);
       assert.ok(g.cols * (g.card + 2 + g.gap) <= g.width, `${c.w}x${c.h} 卡片总宽溢出容器`);
     }
+  });
+
+  test('页面接线: 图文返回不切到已废弃的 search 页签且扫码页显式限定 tab === qr', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(src.includes('v-else-if="tab === \'qr\'" class="qr-wrap"'), 'qr-wrap 必须显式限定 tab === qr');
+    const backStart = src.indexOf('onBackArticle() {');
+    assert.ok(backStart >= 0, '缺少 onBackArticle 方法');
+    const backBody = src.slice(backStart, backStart + 300);
+    assert.ok(!backBody.includes("this.tab = 'search'"), 'onBackArticle 不得赋值为已废弃的 search 页签');
+    assert.ok(backBody.includes("this.tab = 'rcmd'"), 'onBackArticle 应兜底回到 rcmd');
   });
 
 }

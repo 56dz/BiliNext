@@ -281,9 +281,9 @@ def draw_back_arrow():
 def main():
     svg_dir = os.path.join(ROOT, 'svg')
 
-    # 1. app_icon (白色 svg/ico.svg)
+    # 1. app_icon (白色 svg/ico.svg，与 PenBili 对齐：256x256 无留白)
     ico_svg = os.path.join(svg_dir, 'ico.svg')
-    app_im = render_svg_solid(ico_svg, (255, 255, 255, 255), out_size=128, pad_ratio=0.09)
+    app_im = render_svg_solid(ico_svg, (255, 255, 255, 255), out_size=256, pad_ratio=0.0)
     app_im.save(os.path.join(ROOT, 'app_icon.png'), 'PNG')
 
     # 2. 软件内 Logo（灰色偏黑 / 灰色偏白，抛弃蓝粉渐变）

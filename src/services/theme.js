@@ -1,5 +1,5 @@
-// BiliNext 主题色、浅色/深色模式与磨砂玻璃质感服务
-// 默认浅色纯白基底 (#FFFFFF)，支持一键切换深色 OLED (#000000) 基底，零 GPU 模糊开销。
+// BiliNext 主题色与深色 OLED 磨砂玻璃质感服务
+// 纯黑 OLED (#000000) 基底 + 影院纯黑播放页 (#0B0D12)，零 GPU 模糊开销。
 
 import { logWarn } from './storage.js';
 
@@ -13,12 +13,11 @@ export const THEME_PRESETS = [
 ];
 
 export const COLOR_MODES = {
-  light: { id: 'light', label: '浅色', pageBg: '#FFFFFF', text: '#111827', textDim: '#4B5563', textMuted: '#6B7280' },
-  dark:  { id: 'dark',  label: '深色', pageBg: '#000000', text: '#FFFFFF', textDim: '#CBD5E1', textMuted: '#94A3B8' }
+  dark: { id: 'dark', label: '深色', pageBg: '#000000', text: '#FFFFFF', textDim: '#CBD5E1', textMuted: '#94A3B8' }
 };
 
-export const COLOR_MODE_ORDER = ['light', 'dark'];
-export const DEFAULT_COLOR_MODE = 'light';
+export const COLOR_MODE_ORDER = ['dark'];
+export const DEFAULT_COLOR_MODE = 'dark';
 
 export const FROST_PRESETS = {
   light: {
@@ -29,13 +28,7 @@ export const FROST_PRESETS = {
     rail: 'rgba(20, 23, 29, 0.54)',
     ctrl: 'rgba(255, 255, 255, 0.08)',
     border: 'rgba(255, 255, 255, 0.14)',
-    top: 'rgba(255, 255, 255, 0.24)',
-    lightCard: 'rgba(246, 248, 252, 0.80)',
-    lightStrong: 'rgba(242, 245, 250, 0.92)',
-    lightRail: 'rgba(248, 250, 253, 0.90)',
-    lightCtrl: 'rgba(15, 23, 42, 0.05)',
-    lightBorder: 'rgba(15, 23, 42, 0.08)',
-    lightTop: 'rgba(255, 255, 255, 0.95)'
+    top: 'rgba(255, 255, 255, 0.24)'
   },
   standard: {
     id: 'standard',
@@ -45,13 +38,7 @@ export const FROST_PRESETS = {
     rail: 'rgba(16, 18, 23, 0.72)',
     ctrl: 'rgba(255, 255, 255, 0.08)',
     border: 'rgba(255, 255, 255, 0.11)',
-    top: 'rgba(255, 255, 255, 0.20)',
-    lightCard: 'rgba(242, 245, 249, 0.94)',
-    lightStrong: 'rgba(238, 242, 247, 0.96)',
-    lightRail: 'rgba(246, 248, 251, 0.95)',
-    lightCtrl: 'rgba(15, 23, 42, 0.06)',
-    lightBorder: 'rgba(15, 23, 42, 0.10)',
-    lightTop: 'rgba(255, 255, 255, 1.0)'
+    top: 'rgba(255, 255, 255, 0.20)'
   },
   deep: {
     id: 'deep',
@@ -61,13 +48,7 @@ export const FROST_PRESETS = {
     rail: 'rgba(12, 14, 18, 0.86)',
     ctrl: 'rgba(255, 255, 255, 0.07)',
     border: 'rgba(255, 255, 255, 0.09)',
-    top: 'rgba(255, 255, 255, 0.15)',
-    lightCard: 'rgba(235, 239, 246, 0.98)',
-    lightStrong: 'rgba(230, 235, 243, 0.98)',
-    lightRail: 'rgba(240, 244, 249, 0.98)',
-    lightCtrl: 'rgba(15, 23, 42, 0.08)',
-    lightBorder: 'rgba(15, 23, 42, 0.13)',
-    lightTop: 'rgba(255, 255, 255, 1.0)'
+    top: 'rgba(255, 255, 255, 0.15)'
   }
 };
 
@@ -98,20 +79,19 @@ export function findColorMode(colorMode) {
   return COLOR_MODES[colorMode] || COLOR_MODES[DEFAULT_COLOR_MODE];
 }
 
-export function buildTheme(themeId, frostId, colorMode) {
+export function buildTheme(themeId, frostId) {
   const theme = findThemePreset(themeId);
   const frost = findFrostPreset(frostId);
-  const mode = findColorMode(colorMode);
-  const isLight = mode.id === 'light';
+  const mode = COLOR_MODES.dark;
   const rgb = hexToRgb(theme.hex);
-  const soft = isLight ? ('rgba(' + rgb + ', 0.12)') : ('rgba(' + rgb + ', 0.18)');
+  const soft = 'rgba(' + rgb + ', 0.18)';
   const border = 'rgba(' + rgb + ', 0.42)';
-  const cardBg = isLight ? frost.lightCard : frost.card;
-  const strongBg = isLight ? frost.lightStrong : frost.strong;
-  const railBg = isLight ? frost.lightRail : frost.rail;
-  const ctrlBg = isLight ? frost.lightCtrl : frost.ctrl;
-  const borderCol = isLight ? frost.lightBorder : frost.border;
-  const topCol = isLight ? frost.lightTop : frost.top;
+  const cardBg = frost.card;
+  const strongBg = frost.strong;
+  const railBg = frost.rail;
+  const ctrlBg = frost.ctrl;
+  const borderCol = frost.border;
+  const topCol = frost.top;
 
   return {
     themeId: theme.id,
@@ -148,7 +128,7 @@ export function buildTheme(themeId, frostId, colorMode) {
       accentBox: {
         backgroundColor: soft,
         borderColor: border,
-        borderTopColor: isLight ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.24)'
+        borderTopColor: 'rgba(255, 255, 255, 0.24)'
       },
       accentBg: {
         backgroundColor: theme.hex
@@ -168,21 +148,41 @@ export function buildTheme(themeId, frostId, colorMode) {
       textMuted: {
         color: mode.textMuted
       },
+      tabActive: {
+        backgroundColor: 'rgba(' + rgb + ', 0.14)',
+        borderColor: 'rgba(0, 0, 0, 0)'
+      },
       playPanel: {
-        backgroundColor: isLight ? '#FFFFFF' : '#101319'
+        backgroundColor: '#0B0D12'
+      },
+      playText: {
+        color: '#F3F5F9'
+      },
+      playTextDim: {
+        color: '#8A94A6'
+      },
+      playUpText: {
+        color: theme.hex
       },
       playCard: {
-        backgroundColor: isLight ? '#EDF0F5' : '#1E2430',
-        borderColor: isLight ? '#C5CDD8' : '#3E485C',
-        borderWidth: '1px'
+        backgroundColor: 'rgba(255, 255, 255, 0.05)',
+        borderWidth: '0px',
+        borderColor: 'rgba(255, 255, 255, 0)'
+      },
+      playCommentRow: {
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        borderWidth: '0px',
+        borderBottomWidth: '1px',
+        borderBottomColor: 'rgba(255, 255, 255, 0.07)',
+        borderRadius: '0px'
       },
       playPill: {
-        backgroundColor: isLight ? '#D6DCE6' : '#3B4454',
-        borderColor: isLight ? '#94A3B8' : '#64748B',
-        borderWidth: '1px'
+        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+        borderWidth: '0px',
+        borderColor: 'rgba(255, 255, 255, 0)'
       },
       playBorder: {
-        borderColor: isLight ? '#94A3B8' : '#64748B',
+        borderColor: 'rgba(255, 255, 255, 0.07)',
         borderWidth: '1px'
       }
     }

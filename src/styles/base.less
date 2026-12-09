@@ -667,7 +667,7 @@
   width: 22.1875vw;
   height: 100vh;
   flex-direction: column;
-  background-color: #101319;
+  background-color: #0B0D12;
 }
 
 /* 【3.5.13】沉浸态（点画面隐藏左右侧栏）用的不透明占位。
@@ -694,7 +694,7 @@
   padding-left: 10px;
   padding-right: 10px;
   padding-top: 6px;
-  background-color: #101319;
+  background-color: #0B0D12;
 }
 
 .phead-row {
@@ -706,8 +706,6 @@
   width: 44px;
   height: 30px;
   border-radius: 0.8333vw;
-  border-width: 1px;
-  border-color: rgba(255, 255, 255, 0.14);
   background-color: rgba(255, 255, 255, 0.08);
   justify-content: center;
   align-items: center;
@@ -728,8 +726,6 @@
   padding-left: 1.0417vw;
   padding-right: 1.0417vw;
   border-radius: 0.8333vw;
-  border-width: 1px;
-  border-color: rgba(255, 255, 255, 0.14);
   background-color: rgba(255, 255, 255, 0.08);
   justify-content: center;
   align-items: center;
@@ -761,23 +757,27 @@
 }
 
 .pup {
-  margin-top: 1.5038vh;
-  width: 20.1042vw;
-  height: 5.2632vh;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
   font-size: 1.0417vw;
   color: @accent-blue;
   lines: 1;
   text-overflow: ellipsis;
 }
 
-/* 【3.5.32】作者行：头像 + 昵称 + 发布时间（用户 m02401-3 / m02342-3）。
- * 头像 26px 定宽，不参与 flex-grow —— 昵称长短变化时头像纹丝不动，
- * 否则换一支视频头像就跳一下。整行高度压到 .pup 原本那 14px 预算里
- * （26px 圆图会略微溢出这行，但 .pleft-info 是 column 且这里不设固定高，
- * falcon 会按最高子元素撑开，后面的 .pnote 仍按自己的 margin 走）。 */
+/* 【3.5.32】作者行：头像 + 昵称 + 发布时间，外套一圈圆角边框盒。 */
 .pup-row {
-  margin-top: 1.5038vh;
+  margin-top: 1.1278vh;
   width: 20.1042vw;
+  padding-left: 0.625vw;
+  padding-right: 0.625vw;
+  padding-top: 0.7519vh;
+  padding-bottom: 0.7519vh;
+  border-radius: 0.8333vw;
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.05);
   flex-direction: row;
   align-items: center;
 }
@@ -833,7 +833,7 @@
   align-items: center;
   padding-left: 0.625vw;
   padding-right: 0.3125vw;
-  background-color: #101319;
+  background-color: #0B0D12;
 }
 
 .pctrl-btn {
@@ -843,7 +843,7 @@
   height: 3.125vw;
   margin-right: 0.3125vw;
   border-radius: 0.625vw;
-  background-color: #1E2430;
+  background-color: rgba(255, 255, 255, 0.08);
   align-items: center;
   justify-content: center;
 }
@@ -884,7 +884,7 @@
   align-items: center;
   padding-left: 0.625vw;
   padding-right: 0.625vw;
-  background-color: #101319;
+  background-color: #0B0D12;
 }
 
 .pbtn {
@@ -893,9 +893,7 @@
   margin-left: 0.2083vw;
   margin-right: 0.2083vw;
   border-radius: 1.0417vw;
-  border-width: 1px;
-  border-color: #2B3342;
-  background-color: #1B202B;
+  background-color: rgba(255, 255, 255, 0.08);
   flex-direction: column;
   justify-content: center;
   align-items: center;
@@ -1193,7 +1191,7 @@
   width: 28.9583vw;
   height: 100vh;
   flex-direction: column;
-  background-color: #101319;
+  background-color: #0B0D12;
 }
 
 .pright-body {
@@ -1261,7 +1259,7 @@
 
 .ep-list {
   flex-direction: column;
-  background-color: @nav-background;
+  background-color: #0B0D12;
 }
 
 .ep-head {
@@ -1366,7 +1364,7 @@
 .pright-fill {
   width: 28.9583vw;
   height: 100vh;
-  background-color: #101319;
+  background-color: #0B0D12;
 }
 
 /* 右下输入框（雾化玻璃）：输入区 + 发送按钮 */
@@ -1819,13 +1817,17 @@
 .reply-block-n {
   width: 27.2917vw;
   margin-left: 0.8333vw;
-  margin-top: 1.5038vh;
-  border-radius: 1.0417vw;
+  margin-top: 1.1278vh;
+  border-bottom-width: 1px;
+  border-bottom-color: rgba(255, 255, 255, 0.07);
   flex-direction: column;
 }
 
 .reply-item {
-  padding: 8px;
+  padding-left: 0.4167vw;
+  padding-right: 0.4167vw;
+  padding-top: 1.5038vh;
+  padding-bottom: 2.2556vh;
 }
 
 /* 【3.5.32】.reply-children 已删：子楼不再在列表里内联展开（用户 m02401-2 改为
@@ -1833,10 +1835,14 @@
  * .reply-child 仍保留 —— 详情页的回复列表在用。 */
 
 .reply-child {
-  margin-top: 1.5038vh;
-  padding: 0.4167vw;
-  border-radius: 0.8333vw;
-  background-color: @background-color;
+  margin-top: 1.1278vh;
+  padding-left: 0.4167vw;
+  padding-right: 0.4167vw;
+  padding-top: 1.1278vh;
+  padding-bottom: 1.5038vh;
+  background-color: rgba(0, 0, 0, 0);
+  border-bottom-width: 1px;
+  border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
 .reply-sub-status {
@@ -1983,8 +1989,6 @@
   padding-top: 0.7519vh;
   padding-bottom: 0.7519vh;
   border-radius: 0.8333vw;
-  border-width: 1px;
-  border-color: rgba(255, 255, 255, 0.14);
   background-color: rgba(255, 255, 255, 0.08);
   justify-content: center;
   align-items: center;
@@ -2960,7 +2964,7 @@
 .nx-rail-logo {
   width: 2.9167vw;
   height: 2.9167vw;
-  margin-bottom: 2.2556vh;
+  margin-bottom: 1.5038vh;
 }
 
 .nx-rail-tabs {
@@ -2969,49 +2973,45 @@
   flex-shrink: 1;
   flex-basis: 0%;
   flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
 }
 
 .nx-tab {
-  width: 5.8333vw;
+  width: 5.4167vw;
   flex-grow: 1;
   flex-shrink: 1;
   flex-basis: 0%;
-  margin-top: 1.1278vh;
+  margin-top: 0.7519vh;
   border-radius: 0.9375vw;
   border-width: 1px;
   border-color: rgba(255, 255, 255, 0);
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  position: relative;
 }
 
 .nx-tab:active {
   opacity: 0.72;
 }
 
-.nx-tab-bar {
-  position: absolute;
-  left: 0;
-  top: 2.2556vh;
-  bottom: 2.2556vh;
-  width: 0.3125vw;
-  border-radius: 0.2083vw;
+.nx-tab-ico-row {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: center;
+  margin-bottom: 0.7519vh;
 }
 
-.nx-tab-dot {
-  position: absolute;
-  right: 0.7292vw;
-  top: 1.5038vh;
-  width: 0.625vw;
-  height: 0.625vw;
-  border-radius: 0.3125vw;
+.nx-tab-badge {
+  width: 0.5208vw;
+  height: 0.5208vw;
+  border-radius: 0.2604vw;
+  margin-left: 0.2083vw;
 }
 
 .nx-tab-ico {
   width: 1.5625vw;
   height: 1.5625vw;
-  margin-bottom: 0.7519vh;
 }
 
 .nx-tab-glyph {
@@ -3099,17 +3099,25 @@
 }
 
 .nx-search-clear {
-  padding-left: 0.625vw;
-  padding-right: 0.625vw;
-  padding-top: 0.7519vh;
-  padding-bottom: 0.7519vh;
-  border-radius: 0.4167vw;
-  background-color: rgba(255, 255, 255, 0.10);
+  height: 12.782vh;
+  padding-left: 1.25vw;
+  padding-right: 1.25vw;
+  margin-right: 0.8333vw;
+  border-radius: 1.0417vw;
+  border-width: 1px;
+  border-color: @card-border-color;
+  background-color: @card-background-color;
+  justify-content: center;
+  align-items: center;
+}
+
+.nx-search-clear:active {
+  opacity: 0.78;
 }
 
 .nx-search-clear-t {
-  font-size: 1.0417vw;
-  color: #DCE3EE;
+  font-size: 1.1458vw;
+  color: @text-color;
   lines: 1;
 }
 
@@ -3123,6 +3131,29 @@
   padding-right: 0.3125vw;
   flex-direction: row;
   align-items: center;
+}
+
+.nx-refresh-btn {
+  height: 12.782vh;
+  padding-left: 1.25vw;
+  padding-right: 1.25vw;
+  margin-left: 0.8333vw;
+  border-radius: 1.0417vw;
+  border-width: 1px;
+  border-color: @card-border-color;
+  background-color: @card-background-color;
+  justify-content: center;
+  align-items: center;
+}
+
+.nx-refresh-btn:active {
+  opacity: 0.78;
+}
+
+.nx-refresh-t {
+  font-size: 1.1458vw;
+  color: @accent;
+  lines: 1;
 }
 
 .nx-seg-btn {
@@ -3244,15 +3275,15 @@
   padding-top: 0.3759vh;
   padding-bottom: 0.3759vh;
   border-radius: 0.4167vw;
-  background-color: rgba(255, 255, 255, 0.09);
+  background-color: @ctrl-background;
   border-width: 1px;
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: @card-border-color;
 }
 
 .nx-dur-t {
   font-size: 0.9896vw;
   line-height: 1.25vw;
-  color: #DCE3EE;
+  color: @text-color-dim;
   lines: 1;
 }
 

@@ -99,7 +99,7 @@ export const CHROME_LOAD_MS = 120;
  * 但视频矩形与 DOM 挖洞现在严格同源（见 bandBox / videoReserve），收起控件
  * **不会**让画面变大 —— 矩形只由 bands 决定，与 chrome 显隐无关
  * （applyVideoGeometry 对非 cc 原因一律跳过）。所以普通态也可以放心收起了。 */
-export const AUTO_HIDE_MS = 5000;
+export const AUTO_HIDE_MS = 3000;
 
 /* 底部控制条各槽位宽度（逻辑像素）。轨道宽 = 中列宽 - 其它所有槽位，
  * 由 barMetrics() 算出来**同一份数字**喂给 DOM 和命中测试 —— 以前 seek 比例靠
