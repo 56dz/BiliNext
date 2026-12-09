@@ -849,18 +849,10 @@ static void phys_to_wl_rect(int px, int py, int pw, int ph, int *wx, int *wy, in
     int off = (g_w.panel_x_offset >= 0) ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET;
     int panel_h = (g_w.logical_w > 0) ? g_w.logical_w
                   : ((g_w.panel_x_offset == 0 && g_w.sw_scale != 0) ? 936 : 960);
-    int x, y, w, h;
-    if (g_w.logical_w > 0 && g_w.logical_h > g_w.logical_w) {
-        x = px;
-        y = py;
-        w = pw;
-        h = ph;
-    } else {
-        x = panel_h - (py + ph);
-        y = off + px;
-        w = ph;
-        h = pw;
-    }
+    int x = panel_h - (py + ph);
+    int y = off + px;
+    int w = ph;
+    int h = pw;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (w < 2) w = 2;
@@ -3621,18 +3613,6 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
             off = (size_t)(n > 0 ? n : 0);
             goto parse_it;
         }
-        if (!is_flv && has_gst_factory("hlsdemux") && has_gst_factory("tsdemux")) {
-            n = snprintf(desc, sizeof(desc),
-                         "souphttpsrc name=src location=\"%s\" ! hlsdemux ! tsdemux name=vd", loc1);
-            off = (size_t)(n > 0 ? n : 0);
-            goto parse_it;
-        }
-        if (!is_flv && has_gst_factory("qtdemux")) {
-            n = snprintf(desc, sizeof(desc),
-                         "souphttpsrc name=src location=\"%s\" ! qtdemux name=vd", loc1);
-            off = (size_t)(n > 0 ? n : 0);
-            goto parse_it;
-        }
         pb2_logf("live: flvdemux missing on this firmware -> falling back to ffmpeg pb2_src_open");
     }
 
@@ -4123,7 +4103,7 @@ static void do_open(pb2_open_req_t *req) {
     g_w.vcrop_t = 0;
     g_w.vcrop_b = 0;
     g_w.panel_w = 480;
-    g_w.panel_h = 960;
+    g_w.panel_h = (g_w.logical_w > 0) ? g_w.logical_w : 960;
     /*
      * 【3.5.14 弹幕】新会话 = 新视频，旧弹幕必须掉干净。
      *

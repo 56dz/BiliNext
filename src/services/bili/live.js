@@ -64,9 +64,7 @@ export function joinCodecUrl(codec) {
 }
 
 /* 优先级：flv/avc > flv/hevc > hls ts/avc > 其它。返回选中项与全部候选（日志用）。 */
-export function pickCodec(streams, opts) {
-  const o = opts || {};
-  const preferHls = !!o.preferHls;
+export function pickCodec(streams) {
   const cands = [];
   const list = Array.isArray(streams) ? streams : [];
   for (const s of list) {
@@ -99,28 +97,15 @@ export function pickCodec(streams, opts) {
    *   3) 分辨率相同时按码率/未登录可得的 qn 兜底。
    * 注：未登录上限 qn=250，房间若只提供 720p 就只能在 720p 里选最低的。 */
   const score = (x) => {
-    if (preferHls) {
-      if (x.proto === 'http_hls' && (x.format === 'fmp4' || x.format === 'ts') && x.codec === 'avc') return 0;
-      if (x.proto === 'http_hls' && (x.format === 'fmp4' || x.format === 'ts')) return 1;
-      if ((x.format === 'fmp4' || x.format === 'ts') && x.codec === 'avc') return 2;
-      if (x.format === 'fmp4' || x.format === 'ts') return 3;
-      if (x.codec === 'avc') return 4;
-      return 5;
-    }
     if (x.proto === 'http_stream' && x.format === 'flv' && x.codec === 'avc') return 0;
     if (x.proto === 'http_stream' && x.format === 'flv') return 1;
     if (x.format === 'ts' && x.codec === 'avc') return 2;
     if (x.codec === 'avc') return 3;
     return 4;
   };
-  const isNonFlv = (x) => (x.proto === 'http_hls' || x.format === 'ts' || x.format === 'fmp4') ? 0 : 1;
   const pixels = (x) => (x.width > 0 && x.height > 0 ? x.width * x.height : Number.MAX_SAFE_INTEGER);
   const usable = cands.filter((x) => !!x.url);
   usable.sort((a, b) => {
-    if (preferHls) {
-      const df = isNonFlv(a) - isNonFlv(b);
-      if (df !== 0) return df;
-    }
     const dp = pixels(a) - pixels(b);
     if (dp !== 0) return dp;
     const d = score(a) - score(b);
@@ -132,7 +117,7 @@ export function pickCodec(streams, opts) {
 
 /* playinfo 响应 → {ok, url, qn, width, height, acceptQn, candidates}
  * | {ok:false, stage, code?, message} */
-export function parsePlayInfo(res, opts) {
+export function parsePlayInfo(res) {
   if (!res || res.ok !== true) {
     return {
       ok: false,
@@ -149,7 +134,7 @@ export function parsePlayInfo(res, opts) {
   if (!pu || !Array.isArray(pu.stream) || pu.stream.length === 0) {
     return { ok: false, stage: 'parse', message: '服务端未返回播放流' };
   }
-  const picked = pickCodec(pu.stream, opts);
+  const picked = pickCodec(pu.stream);
   if (!picked.best) {
     return { ok: false, stage: 'parse', message: '没有可用的直播流地址' };
   }
@@ -183,7 +168,7 @@ export async function fetchLivePlayUrl(client, roomid, opts) {
       res.data.playurl_info.playurl.stream) || [];
     o.log('[bili] live playinfo streams=' + n.length);
   }
-  const parsed = parsePlayInfo(res, { preferHls: !!o.preferHls });
+  const parsed = parsePlayInfo(res);
   /* 落一条选流日志：真机「一秒一卡」排查时必须能一眼看出选中的是哪条流。
    * 1080p60 + mppvideodec rotation 会慢 2.9x（实测 14.7MB 从 35s 变 101s），
    * 所以这里把分辨率打出来，方便确认 pickCodec 的低分辨率优先是否真的生效。 */

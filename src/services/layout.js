@@ -83,7 +83,6 @@ export function cardWidth(contentWidth, cols) {
 export function buildLayout(width, height) {
   const W = Math.max(320, round(width) || BASE.width);
   const H = Math.max(120, round(height) || BASE.height);
-  const isPortrait = H > W;
 
   // ---------- 浏览态 ----------
   const contentW = W - NAV_WIDTH;
@@ -93,38 +92,22 @@ export function buildLayout(width, height) {
   const rowH = thumbH + 40; // 封面 + 标题两行 + 元信息（与 3.5.5 的卡片高度一致）
 
   // ---------- 播放态 ----------
-  const sendW = W <= 820 ? 44 : SEND_W;
-  const backW = W <= 820 ? 36 : BACK_W;
-  let left, mid, right, videoH, barH, ctrlH, btnsH, infoH, rightInputH, rightBodyH, leftColH, rightColH;
-  if (isPortrait) {
-    left = W;
-    mid = W;
-    right = W;
-    videoH = Math.max(180, round((W * 9) / 16));
-    barH = 0;
-    ctrlH = 38;
-    btnsH = 56;
-    infoH = 148;
-    leftColH = infoH + ctrlH + btnsH;
-    rightInputH = 32;
-    rightColH = Math.max(220, H - videoH - leftColH);
-    rightBodyH = Math.max(160, rightColH - rightInputH);
-  } else {
-    left = W <= 820 ? round((172 * W) / 800) : round((213 * W) / BASE.width);
-    const rightMin = W <= 820 ? Math.max(210, round((210 * W) / 800)) : round((232 * W) / BASE.width);
-    const midIdeal = round((H * 16) / 9);
-    mid = clamp(midIdeal, 320, Math.max(320, W - left - rightMin));
-    right = Math.max(0, W - left - mid);
-    videoH = Math.max(80, H);
-    barH = 0;
-    ctrlH = clamp(round((34 * H) / BASE.height), 28, 44);
-    btnsH = clamp(round((74 * H) / BASE.height), 40, Math.max(40, H - ctrlH - barH - 60));
-    infoH = Math.max(60, H - barH - ctrlH - btnsH);
-    leftColH = H;
-    rightInputH = Math.max(18, round((26 * H) / BASE.height));
-    rightColH = H;
-    rightBodyH = Math.max(60, H - rightInputH);
-  }
+  const sendW = SEND_W;
+  const backW = BACK_W;
+  const left = round((213 * W) / BASE.width);
+  const rightMin = round((232 * W) / BASE.width);
+  const midIdeal = round((H * 16) / 9);
+  const mid = clamp(midIdeal, 320, Math.max(320, W - left - rightMin));
+  const right = Math.max(0, W - left - mid);
+  const videoH = Math.max(80, H);
+  const barH = 0;
+  const ctrlH = clamp(round((34 * H) / BASE.height), 28, 44);
+  const btnsH = clamp(round((74 * H) / BASE.height), 40, Math.max(40, H - ctrlH - barH - 60));
+  const infoH = Math.max(60, H - barH - ctrlH - btnsH);
+  const leftColH = H;
+  const rightInputH = Math.max(18, round((26 * H) / BASE.height));
+  const rightColH = H;
+  const rightBodyH = Math.max(60, H - rightInputH);
 
   // ---------- 图文态 ----------
   const bodyW = W - ICON_BAR_WIDTH;
@@ -133,31 +116,26 @@ export function buildLayout(width, height) {
   const nextPad = 12;
   const nextGap = 8;
   const availW = Math.max(200, nextContentW - nextPad * 2);
-  const nextCols = isPortrait
-    ? clamp(Math.round((availW + nextGap) / (155 + nextGap)), 2, 3)
-    : clamp(Math.round((availW + nextGap) / (200 + nextGap)), 3, 8);
+  const nextCols = clamp(Math.round((availW + nextGap) / (200 + nextGap)), 3, 8);
   const nextCard = Math.max(100, Math.floor((availW - nextGap * nextCols - nextCols * 2 - 4) / nextCols));
   const nextThumbH = Math.max(60, round(nextCard * 0.46));
-  const artCardW = isPortrait ? Math.max(180, availW) : Math.max(180, Math.floor((availW - 10) / 2));
+  const artCardW = Math.max(180, Math.floor((availW - 10) / 2));
 
   // ---------- 图文详情新布局（68px nx-rail + 居中纸张卡 + 可选 274px 评论侧栏） ----------
-  const artCommentW = isPortrait ? Math.min(280, Math.round(W * 0.48)) : right;
+  const artCommentW = right;
   const artStageFullW = nextContentW;
   const artStageSideW = Math.max(240, nextContentW - artCommentW);
   const artPaperFullW = Math.min(720, Math.max(260, artStageFullW - 32));
   const artPaperSideW = Math.max(220, artStageSideW - 24);
 
-  const mineAvailW = isPortrait
-    ? Math.max(200, availW - 16)
-    : Math.max(200, nextContentW - 252 - 10 - 24 - 24);
-  const mineCols = isPortrait ? 2 : clamp(Math.round((mineAvailW + nextGap) / (175 + nextGap)), 2, 5);
+  const mineAvailW = Math.max(200, nextContentW - 252 - 10 - 24 - 24);
+  const mineCols = clamp(Math.round((mineAvailW + nextGap) / (175 + nextGap)), 2, 5);
   const mineCard = Math.max(100, Math.floor((mineAvailW - nextGap * mineCols - mineCols * 2 - 4) / mineCols));
   const mineThumbH = Math.max(54, round(mineCard * 0.44));
 
   return {
     width: W,
     height: H,
-    isPortrait: isPortrait,
     nav: NAV_WIDTH,
     navNext: NAV_WIDTH_NEXT,
     iconBar: ICON_BAR_WIDTH,
@@ -302,19 +280,19 @@ export function layoutStyles(L) {
     wide: { width: px(Math.max(200, L.content.width - 20)) },
     grid: { width: px(L.grid.width) },
     card: { width: px(L.grid.card) },
-    playRoot: { width: px(L.width), height: px(L.height), flexDirection: L.isPortrait ? 'column' : 'row' },
-    playLeft: { width: px(L.play.left), height: px(L.play.leftColH || L.height) },
+    playRoot: { width: px(L.width), height: px(L.height), flexDirection: 'row' },
+    playLeft: { width: px(L.play.left), height: px(L.height) },
     playInfo: { width: px(L.play.left), height: px(L.play.infoH) },
     playCtrl: { width: px(L.play.left), height: px(L.play.ctrlH) },
     playBtns: { width: px(L.play.left), height: px(L.play.btnsH) },
-    playMid: { width: px(L.play.mid), height: px(L.isPortrait ? L.play.videoH : L.height) },
+    playMid: { width: px(L.play.mid), height: px(L.height) },
     video: { width: px(L.play.videoW), height: px(L.play.videoH) },
-    videoLive: { width: px(L.play.videoW), height: px(L.isPortrait ? L.play.videoH : L.height) },
+    videoLive: { width: px(L.play.videoW), height: px(L.height) },
     seek: { width: px(L.play.videoW), height: px(L.play.seekH) },
     /* 【3.5.32】左列常驻进度条（时间 / 轨道 / 时间），宽度 = 左列宽 */
     playBar: { width: px(L.play.left), height: px(L.play.barH) },
     seekTrack: { width: px(L.play.seekTrackW) },
-    playRight: { width: px(L.play.right), height: px(L.play.rightColH || L.height) },
+    playRight: { width: px(L.play.right), height: px(L.height) },
     rightBody: { width: px(L.play.right), height: px(L.play.rightBodyH) },
     rightInput: { width: px(L.play.right), height: px(L.play.rightInputH) },
     /* 【3.5.36】右列子块一律按真实右列宽下发。

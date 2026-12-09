@@ -633,8 +633,35 @@ static int mixer_cset_pct(int card, int numid, int pct) {
     return 1;
 }
 
+static const char *ci_strstr(const char *hay, const char *needle) {
+    size_t i, nlen;
+    if (!hay || !needle || !needle[0]) return hay;
+    nlen = strlen(needle);
+    for (; *hay; hay++) {
+        for (i = 0; i < nlen; i++) {
+            int a = (unsigned char)hay[i];
+            int b = (unsigned char)needle[i];
+            if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+            if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+            if (a != b) break;
+        }
+        if (i == nlen) return hay;
+    }
+    return NULL;
+}
+
 static const char *find_board_audio_section(const char *json) {
-    static const char *tokens[] = {"Y02", "Orange", "Y07", "Almond", "Cherry", "Melon", NULL};
+    static const struct {
+        const char *model_tok;
+        const char *sec_exact;
+        const char *sec_fallback;
+    } map[] = {
+        {"Y02",    "RK3562_Y02_V0",    "Y02"},
+        {"Orange", "RK3562_Orange_V0", "Orange"},
+        {"Melon",  "RK3562_Melon_V0",  "Melon"},
+        {"Almond", "Almond_V0",        "Almond"},
+        {NULL, NULL, NULL}
+    };
     char model[128];
     int i;
     if (!json || !json[0]) return json;
@@ -643,9 +670,11 @@ static const char *find_board_audio_section(const char *json) {
         pb2_read_small_file("/sys/firmware/devicetree/base/model", model, sizeof(model));
     }
     if (model[0]) {
-        for (i = 0; tokens[i]; i++) {
-            if (strstr(model, tokens[i]) != NULL) {
-                const char *hit = strstr(json, tokens[i]);
+        for (i = 0; map[i].model_tok; i++) {
+            if (ci_strstr(model, map[i].model_tok) != NULL) {
+                const char *hit = strstr(json, map[i].sec_exact);
+                if (hit) return hit;
+                hit = strstr(json, map[i].sec_fallback);
                 if (hit) return hit;
             }
         }
@@ -654,13 +683,14 @@ static const char *find_board_audio_section(const char *json) {
 }
 
 static void detect_speaker_audio_cfg(void) {
-    static char buf[16384];
+    static char buf[65536];
     char tmp[64];
     int card = -1, numid = -1;
     if (g_audio_cfg.inited) return;
     g_audio_cfg.inited = 1;
 
-    if (pb2_read_small_file("/etc/youdao_hal_audio_config.json", buf, sizeof(buf)) > 0) {
+    if (pb2_read_small_file("/usr/configs/youdao_hal_audio_config.json", buf, sizeof(buf)) > 0 ||
+        pb2_read_small_file("/etc/youdao_hal_audio_config.json", buf, sizeof(buf)) > 0) {
         const char *sec = find_board_audio_section(buf);
         if (parse_json_int_field(sec, "speaker_card_id", &card) != 0 && sec != buf) {
             parse_json_int_field(buf, "speaker_card_id", &card);

@@ -7709,86 +7709,57 @@ async function main() {
     assert.ok(signedQ.includes('w_rid=') && signedQ.includes('wts='), 'fetchDanmuInfo 须由 imgKey/subKey 派生 mixinKey 并生成 w_rid');
   });
 
-  await test('multi_device_profiles_and_portrait_layout', async () => {
+  await test('four_device_profiles_and_layout', async () => {
     const dp = await import('../src/services/device_profile.js');
-    const sc = await import('../src/services/screen.js');
     const ly = await import('../src/services/layout.js');
-    const pl = await import('../src/services/player.js');
 
-    const sx = dp.buildProfile({ env: { width: 568, height: 1210, model: 'YDPX7-7' } });
-    assert.strictEqual(sx.name, 'spacex');
-    assert.strictEqual(sx.isPortrait, true);
-    assert.strictEqual(sx.logical.width, 568);
-    assert.strictEqual(sx.logical.height, 1210);
-    assert.strictEqual(sx.direction, 180);
-    assert.strictEqual(sx.transpose, 0);
-    assert.strictEqual(sx.layout.isPortrait, true);
-    assert.strictEqual(sx.layout.play.videoW, 568);
-    assert.strictEqual(sx.layout.play.videoH, 320);
-    assert.strictEqual(sx.videoArea.y, sx.layout.play.leftColH, 'Space X 竖屏 videoArea.y 须与 pleft 高度对齐');
-    assert.strictEqual(sx.liveVideoArea.y, sx.layout.play.leftColH);
+    const x6p = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPX6' } });
+    assert.strictEqual(x6p.name, 'x6p');
+    assert.strictEqual(x6p.logical.width, 960);
+    assert.strictEqual(x6p.logical.height, 266);
+    assert.strictEqual(x6p.planeId, 76);
+    assert.strictEqual(x6p.panelXOffset, 107);
+    assert.strictEqual(x6p.swScale, 0);
+    const x6pRect = dp.playVideoRectsFor(16, 9, x6p, true);
+    assert.deepStrictEqual(x6pRect.physical, { x: 0, y: 274, width: 266, height: 472 });
+
+    const x7p = dp.buildProfile({ env: { width: 936, height: 280, model: 'YDPY02' } });
+    assert.strictEqual(x7p.name, 'x7p');
+    assert.strictEqual(x7p.logical.width, 936);
+    assert.strictEqual(x7p.logical.height, 280);
+    assert.strictEqual(x7p.planeId, -1);
+    assert.strictEqual(x7p.panelXOffset, 0);
+    assert.strictEqual(x7p.swScale, 2);
+    const x7pRect = dp.playVideoRectsFor(16, 9, x7p, true);
+    assert.strictEqual(x7pRect.logical.x, 208);
+    assert.strictEqual(x7pRect.logical.width, 498);
+    assert.strictEqual(x7pRect.logical.height, 280);
 
     const x7 = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPX7-1' } });
     assert.strictEqual(x7.name, 'x7');
+    assert.strictEqual(x7.logical.width, 960);
+    assert.strictEqual(x7.logical.height, 266);
     assert.strictEqual(x7.planeId, -1, 'X7 不应沿用 X6 Pro 硬编码 planeId=76');
     assert.strictEqual(x7.panelXOffset, 107, 'X7 panelXOffset 须为 107');
     assert.strictEqual(x7.swScale, 2);
-
-    const psMod = await import('../src/services/play_session.js');
-    const liveRes = await psMod.resolveLiveUrl({
-      player: { info: async () => ({ ok: true, hasFlvDemux: false }) },
-      client: {
-        request: async () => ({
-          ok: true,
-          data: {
-            live_status: 1,
-            uid: 123,
-            playurl_info: {
-              playurl: {
-                stream: [
-                  {
-                    protocol_name: 'http_stream',
-                    format: [{ format_name: 'flv', codec: [{ codec_name: 'avc', current_qn: 150, media_info: { width: 852, height: 480 }, base_url: '/live/a.flv', url_info: [{ host: 'https://live.example.com', extra: '' }] }] }]
-                  },
-                  {
-                    protocol_name: 'http_hls',
-                    format: [{ format_name: 'ts', codec: [{ codec_name: 'avc', current_qn: 150, media_info: { width: 1280, height: 720 }, base_url: '/live/a.m3u8', url_info: [{ host: 'https://live.example.com', extra: '' }] }] }]
-                  }
-                ]
-              }
-            }
-          }
-        })
-      },
-      videoSettings: {}
-    }, { roomid: 999, title: 'test' });
-    assert.strictEqual(liveRes.ok, true);
-    assert.ok(liveRes.url.includes('.m3u8'), 'hasFlvDemux=false 时 resolveLiveUrl 须优先选择 HLS 流而非 FLV');
-
-    const x3s = dp.buildProfile({ env: { width: 800, height: 254, model: 'YDPX3S' } });
-    assert.strictEqual(x3s.name, 'x3s');
-    assert.ok(x3s.layout.play.right >= 210, 'X3S 800x254 右栏须 >= 210px');
+    const x7Rect = dp.playVideoRectsFor(16, 9, x7, true);
+    assert.strictEqual(x7Rect.logical.x, 213);
+    assert.strictEqual(x7Rect.logical.width, 473);
+    assert.strictEqual(x7Rect.logical.height, 266);
 
     const p5 = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPP5-1' } });
     assert.strictEqual(p5.name, 'p5');
+    assert.strictEqual(p5.logical.width, 960);
+    assert.strictEqual(p5.logical.height, 266);
     assert.strictEqual(p5.planeId, -1);
+    assert.strictEqual(p5.panelXOffset, 107);
+    assert.strictEqual(p5.swScale, 0);
+    const p5Rect = dp.playVideoRectsFor(16, 9, p5, true);
+    assert.deepStrictEqual(p5Rect.physical, { x: 0, y: 274, width: 266, height: 472 });
 
-    const r180 = sc.logicalRectToPhysicalRect({ x: 0, y: 0, width: 568, height: 320 }, { width: 568, height: 1210 }, { width: 568, height: 1210 }, 180);
-    assert.deepStrictEqual(r180, { x: 0, y: 0, width: 568, height: 320 });
-
-    const args0 = pl.buildOpenArgs({ input: 'http://x', transpose: 0, rect: { x: 0, y: 0, width: 568, height: 320 } });
-    assert.strictEqual(args0[5], 0, 'transpose=0 须透传');
-    const args3 = pl.buildOpenArgs({ input: 'http://x', transpose: 3, rect: { x: 0, y: 0, width: 568, height: 320 } });
-    assert.strictEqual(args3[5], 3, 'transpose=3 须透传');
-
-    const layX3S = ly.buildLayout(800, 254);
-    assert.ok(layX3S.play.right >= 210);
-
-    const x3sCfg = dp.buildProfile({ env: { width: 800, height: 254, model: '' } });
-    assert.strictEqual(x3sCfg.name, 'x3s', '800x254 cfg.json 兜底须命中 x3s');
-    assert.strictEqual(x3sCfg.panelXOffset, 113, 'X3S panelXOffset 须为 113');
-    assert.strictEqual(x3sCfg.planeId, -1);
-    assert.strictEqual(x3sCfg.barOverlay, true);
+    const lay936 = ly.buildLayout(936, 280);
+    assert.strictEqual(lay936.play.mid, 498);
+    assert.ok(lay936.play.right >= 220);
 
     const fs = require('fs');
     const path = require('path');

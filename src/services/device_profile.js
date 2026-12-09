@@ -123,17 +123,6 @@ export const X7_DEFAULTS = {
   barOverlay: true
 };
 
-export const SPACEX_DEFAULTS = {
-  width: 568, height: 1210, panelWidth: 568, panelHeight: 1210,
-  panelXOffset: 0, planeId: -1, swScale: 2, direction: 180, transpose: 0,
-  barOverlay: true, isPortrait: true
-};
-
-export const X3S_DEFAULTS = {
-  width: 800, height: 254, planeId: -1, swScale: 0,
-  barOverlay: true
-};
-
 export const P5_DEFAULTS = {
   width: 960, height: 266, planeId: -1, swScale: 0,
   barOverlay: true
@@ -197,52 +186,41 @@ export function buildProfile(input) {
   const envW = env && env.width ? env.width : 0;
   const envH = env && env.height ? env.height : 0;
   const envLandscape = envW >= 600 && envH > 0 && envW / envH >= 2.2;
-  const envPortrait = envW >= 500 && envH >= 1000 && envH / envW >= 1.5;
-  const envUsable = envLandscape || envPortrait;
+  const envUsable = envLandscape;
   const modelText = String((env && env.model) || '');
-  const modelSpaceX = /YDPX7-7|Y07|spacex/i.test(modelText);
   const modelX7Plain = /YDPX7-1|Orange/i.test(modelText);
-  const modelX3S = /YDPX3S|Cherry/i.test(modelText);
   const modelP5 = /YDPP5|Almond/i.test(modelText);
   const modelX6 = /YDPX6/i.test(modelText);
-  const modelX7 = /YDPY02|Y02/i.test(modelText) || (!modelSpaceX && !modelX7Plain && /x7/i.test(modelText));
+  const modelX7 = /YDPY02|Y02/i.test(modelText) || (!modelX7Plain && /x7/i.test(modelText));
 
   const nameSel = String(o.name || ov.name || '').toLowerCase();
   const namedX7 = nameSel === 'x7p';
   const namedX7Plain = nameSel === 'x7';
-  const namedSpaceX = nameSel === 'spacex';
-  const namedX3S = nameSel === 'x3s' || nameSel === 'x3s342';
   const namedP5 = nameSel === 'p5';
   const namedX6 = nameSel === 'x6p';
 
-  const isPortrait = namedSpaceX || (!nameSel && (envPortrait || modelSpaceX));
-  const isX7Plain = !isPortrait && (namedX7Plain || (!nameSel && modelX7Plain));
-  const isX3S = !isPortrait && (namedX3S || (!nameSel && (modelX3S || (envLandscape && envW <= 820))));
-  const isP5 = !isPortrait && (namedP5 || (!nameSel && modelP5));
+  const isX7Plain = namedX7Plain || (!nameSel && modelX7Plain);
+  const isP5 = namedP5 || (!nameSel && modelP5);
 
   // 视口：override > env（可信时） > 机型预设（认不出机型时按 X6 Pro）
   const height = clampInt(
     ov.height,
     envUsable ? envH
-      : isPortrait ? SPACEX_DEFAULTS.height
-      : isX3S ? X3S_DEFAULTS.height
       : isP5 ? P5_DEFAULTS.height
       : isX7Plain ? X7_DEFAULTS.height
       : namedX7 ? X7P_DEFAULTS.height
       : namedX6 ? X6P_DEFAULTS.height
       : modelX7 ? X7P_DEFAULTS.height : X6P_DEFAULTS.height,
     120,
-    2048
+    480
   );
-  const isX7 = !isPortrait && !isX3S && !isP5 && !isX7Plain && (
+  const isX7 = !isP5 && !isX7Plain && (
     namedX7 ? true
       : namedX6 || modelX6 ? false
       : envLandscape ? height >= 272
       : modelX7
   );
-  const preset = isPortrait ? SPACEX_DEFAULTS
-    : isX3S ? X3S_DEFAULTS
-    : isP5 ? P5_DEFAULTS
+  const preset = isP5 ? P5_DEFAULTS
     : isX7Plain ? X7_DEFAULTS
     : isX7 ? X7P_DEFAULTS : X6P_DEFAULTS;
   const width = clampInt(ov.width, envUsable ? envW : preset.width, 320, 1920);
@@ -279,7 +257,7 @@ export function buildProfile(input) {
   const direction = clampInt(ov.direction, preset.direction !== undefined ? preset.direction : 270, 0, 270);
   const transpose = clampInt(ov.transpose, preset.transpose !== undefined ? preset.transpose : 2, 0, 3);
   const planeId = Math.round(num(ov.planeId, preset.planeId));
-  const swDefault = (isX7 || isX7Plain || isPortrait || isX3S || isP5)
+  const swDefault = (isX7 || isX7Plain || isP5)
     ? preset.swScale
     : (planeId < 0 ? 1 : preset.swScale);
   const swScale = clampInt(ov.swScale, swDefault, 0, 2);
@@ -299,16 +277,13 @@ export function buildProfile(input) {
   const layout = buildLayout(width, height);
 
   const resolvedName = nameSel || (
-    isPortrait ? 'spacex'
-      : isX3S ? 'x3s'
-      : isP5 ? 'p5'
+    isP5 ? 'p5'
       : isX7Plain ? 'x7'
       : isX7 ? 'x7p' : 'x6p'
   );
 
   return {
     name: String(resolvedName),
-    isPortrait: isPortrait,
     source: ov.width || ov.height ? 'override' : envUsable ? 'env' : 'default',
     env: env ? { width: env.width, height: env.height, model: env.model } : null,
     design: { width: DESIGN.width, height: DESIGN.height },
@@ -319,7 +294,7 @@ export function buildProfile(input) {
     layout: layout,
     logical: { width: width, height: height },
     // logicalRectToPhysicalRect 用的 physical：height 必须是「面板行数」
-    physical: { width: isPortrait ? width : height, height: panelHeight },
+    physical: { width: height, height: panelHeight },
     panelXOffset: panelXOffset,
     panelYOffset: panelYOffset,
     rowOffset: rowOffset,
@@ -332,8 +307,8 @@ export function buildProfile(input) {
     bufScale: bufScale,
     /* 【PR #5】控制条是否浮在画面上，见 play_session.js 的 reserveBottom。 */
     barOverlay: preset.barOverlay !== false,
-    videoArea: { x: isPortrait ? 0 : layout.play.left, y: isPortrait ? layout.play.leftColH : 0, width: layout.play.videoW, height: layout.play.videoH },
-    liveVideoArea: { x: isPortrait ? 0 : layout.play.left, y: isPortrait ? layout.play.leftColH : 0, width: layout.play.videoW, height: isPortrait ? layout.play.videoH : height }
+    videoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: layout.play.videoH },
+    liveVideoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: height }
   };
 }
 
@@ -540,66 +515,12 @@ async function readOverride() {
   }
 }
 
-async function readSysCfgFallback() {
-  try {
-    const fsMod = await import('fs');
-    const fs = (fsMod && (fsMod.default || fsMod)) || null;
-    if (!fs || typeof fs.readFileSync !== 'function') return null;
-    let width = 0;
-    let height = 0;
-    let model = '';
-    try {
-      const raw = fs.readFileSync('/etc/miniapp/resources/cfg.json', 'utf8');
-      if (raw && typeof raw === 'string') {
-        const j = JSON.parse(raw);
-        const scr = j && j.screen && typeof j.screen === 'object' ? j.screen : null;
-        if (scr) {
-          width = Math.round(num(scr.width, 0));
-          height = Math.round(num(scr.height, 0));
-        }
-      }
-    } catch (e1) {
-      /* 忽略 */
-    }
-    try {
-      const m = fs.readFileSync('/proc/device-tree/model', 'utf8');
-      if (m && typeof m === 'string') {
-        model = m.replace(/\0/g, '').trim();
-      }
-    } catch (e2) {
-      /* 忽略 */
-    }
-    if (width > 0 || height > 0 || model) {
-      return { width: width, height: height, model: model };
-    }
-    return null;
-  } catch (e) {
-    return null;
-  }
-}
-
 // 幂等预热：created() 里调一次，播放热路径再 await 也只是拿同一个 Promise。
 export function ensureProfile() {
   if (!loading) {
     loading = readOverride()
-      .then(async (ov) => {
-        let env = readFalconEnv();
-        const envW = env && env.width ? env.width : 0;
-        const envH = env && env.height ? env.height : 0;
-        const envOk = (envW >= 600 && envH > 0 && envW / envH >= 2.2) ||
-          (envW >= 500 && envH >= 1000 && envH / envW >= 1.5);
-        if (!envOk || !(env && env.model)) {
-          const sys = await readSysCfgFallback();
-          if (sys) {
-            env = {
-              width: envOk ? envW : (sys.width || envW),
-              height: envOk ? envH : (sys.height || envH),
-              model: (env && env.model) || sys.model || '',
-              platform: (env && env.platform) || ''
-            };
-          }
-        }
-        cached = buildProfile({ env: env, override: ov });
+      .then((ov) => {
+        cached = buildProfile({ env: readFalconEnv(), override: ov });
         logWarn('[device] ' + describeProfile(cached));
         return cached;
       })
