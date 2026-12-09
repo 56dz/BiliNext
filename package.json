@@ -1,0 +1,42 @@
+{
+  "name": "bilinext",
+  "appName": "BiliNext",
+  "appid": "8002026120800001",
+  "version": "1.0.0",
+  "icon": "app_icon.png",
+  "description": "BiliNext（有道 X6 Pro / X7 Pro）：磨砂玻璃 + 动态主题色新一代 B 站客户端，支持推荐/热门/顶部搜索/私信/我的/设置/DASH硬解播放与直播",
+  "quickjs": {
+    "version": "20200705",
+    "bigNum": false
+  },
+  "simulator": {
+    "path": "",
+    "page": ""
+  },
+  "single-js-bundle": false,
+  "scripts": {
+    "build": "node ../env/node_modules/aiot-vue-cli/src/cli.js -q -p",
+    "build:dev": "node ../env/node_modules/aiot-vue-cli/src/cli.js",
+    "build:prod": "node ../env/node_modules/aiot-vue-cli/src/cli.js -c -q -p",
+    "native": "powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1",
+    "test": "node test/run.js",
+    "icon": "python tools/make_icon_v2.py favicon.ico tools/icon_colors.json && node tools/make_icon_v2.js",
+    "deploy": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy.ps1"
+  },
+  "keywords": [
+    "youdao",
+    "dictionary-pen",
+    "falcon",
+    "miniapp",
+    "bilibili",
+    "bili-app"
+  ],
+  "dependencies": {
+    "falcon-ui": "1.0.3"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4"
+  }
+}
