@@ -429,6 +429,7 @@ async function main() {
    * 这一层是整条更新链路的判断核心，全部无副作用，必须被单测钉住：
    * 判错版本会让用户「重复更新」或「永远收不到更新」，判错提示决策会变成弹窗骚扰。 */
   const upd = await import('../src/services/updater.js');
+  const ann = await import('../src/services/announcement.js');
   const {
     opusToBlocks,
     opsToBlocks,
@@ -775,6 +776,66 @@ async function main() {
     assert.ok(seg.indexOf('tried.push(src.id)') > 0, '必须记录试过哪些源（日志/诊断要用）');
     assert.ok(/return \{ ok: false, stage: last\.stage/.test(seg), '全部失败也必须 resolve 成 ok:false');
     assert.ok(seg.indexOf('source: src.id') > 0, '成功时必须回传 source，界面据此换按钮文案');
+  });
+
+  // ---------------- 在线公告（announcement.js）----------------
+  test('announcement: decodeBase64Utf8 正确解码中文 Markdown', () => {
+    const sample = '# 欢迎使用 BiliNext\n\n支持弹幕与字幕！';
+    const b64 = Buffer.from(sample, 'utf8').toString('base64');
+    assert.strictEqual(ann.decodeBase64Utf8(b64), sample);
+    assert.strictEqual(ann.decodeBase64Utf8(''), '');
+  });
+
+  test('announcement: selectAnnouncementEntries 取全部系统公告 + 最新普通公告', () => {
+    const tree = [
+      { path: 'README.md', type: 'blob', sha: 'r1' },
+      { path: '系统公告/.gitkeep', type: 'blob', sha: 'g1' },
+      { path: '系统公告/2026-12-01-a.md', type: 'blob', sha: 's1' },
+      { path: '系统公告/2026-12-09-b.md', type: 'blob', sha: 's2' },
+      { path: '普通公告/2026-12-01-old.md', type: 'blob', sha: 'n1' },
+      { path: '普通公告/2026-12-09-new.md', type: 'blob', sha: 'n2' }
+    ];
+    const picked = ann.selectAnnouncementEntries(tree);
+    assert.strictEqual(picked.length, 3);
+    assert.strictEqual(picked[0].path, '系统公告/2026-12-09-b.md');
+    assert.strictEqual(picked[0].kind, 'system');
+    assert.strictEqual(picked[1].path, '系统公告/2026-12-01-a.md');
+    assert.strictEqual(picked[2].path, '普通公告/2026-12-09-new.md');
+    assert.strictEqual(picked[2].kind, 'normal');
+  });
+
+  test('announcement: 不再提示后过滤同条公告，新公告或内容变更后仍展示', () => {
+    const entries = [
+      { id: '系统公告/a.md@sha1', kind: 'system' },
+      { id: '普通公告/n1.md@sha2', kind: 'normal' }
+    ];
+    let st = ann.normalizeAnnouncementState(null);
+    st = ann.dismissAnnouncement(st, '普通公告/n1.md@sha2');
+    const unread1 = ann.filterUnreadAnnouncements(entries, st);
+    assert.strictEqual(unread1.length, 1);
+    assert.strictEqual(unread1[0].id, '系统公告/a.md@sha1');
+
+    // 新普通公告或内容变化（sha 变化）后重新展示
+    const nextEntries = [
+      { id: '系统公告/a.md@sha1', kind: 'system' },
+      { id: '普通公告/n2.md@sha3', kind: 'normal' }
+    ];
+    const unread2 = ann.filterUnreadAnnouncements(nextEntries, st);
+    assert.strictEqual(unread2.length, 2);
+  });
+
+  test('announcement: parseAnnouncementMarkdown 提取标题与单行文本', () => {
+    const doc = ann.parseAnnouncementMarkdown('# 测试公告\n\n第一行内容\n- 列表项', '2026-12-09-fallback.md');
+    assert.strictEqual(doc.title, '测试公告');
+    assert.ok(doc.lines.length >= 2);
+    for (const ln of doc.lines) assert.ok(!/\n/.test(ln));
+  });
+
+  test('首页：在线公告弹窗接入与整页替换一致', () => {
+    const v = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(/v-else-if="ann\.visible && annCurrent"/.test(v));
+    assert.ok(/onAnnDismiss/.test(v) && /onAnnClose/.test(v));
+    assert.ok(/this\.autoCheckAnnouncement\(\)/.test(v));
   });
 
   test('首页：检查更新弹窗是整页替换（不得依赖 position:absolute / z-index）', () => {

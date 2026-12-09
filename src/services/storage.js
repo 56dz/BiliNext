@@ -19,7 +19,9 @@ export const KEYS = {
   // 搜索历史（关键词列表；schema 见 search_history.js）
   searchHistory: 'bili_search_history',
   // 外观与主题（schema 见 theme.js）
-  theme: 'bili_theme'
+  theme: 'bili_theme',
+  // 在线公告已忽略 ID 列表（schema 见 announcement.js）
+  announcement: 'bili_announcement'
 };
 
 export const SESSION_SCHEMA_VERSION = 2;

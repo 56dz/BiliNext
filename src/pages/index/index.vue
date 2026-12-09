@@ -1,7 +1,7 @@
 <template>
   <!-- page-live 只在「视频像素真的在 fb 上」时启用透明背景（见 base.less 注释）；
        未起播/起播失败/已播完时必须用不透明底色，否则会把上一屏的 fb 残留像素透出来。 -->
-  <div :class="holeVisible && !upd.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible ? (mode === 'play' ? L.playRoot : L.page) : s2(mode === 'play' ? L.playRoot : L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
+  <div :class="holeVisible && !upd.visible && !ann.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible && !ann.visible ? (mode === 'play' ? L.playRoot : L.page) : s2(mode === 'play' ? L.playRoot : L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
     <!-- 零尺寸隐藏桥接组件：不设 src、不调 play()，仅在拉起系统播放器前调用 setAudioDeviceType()
          预设 libfalcon 进程级静态音频路由（VideoPlayer::_audioDeviceType / _blueMac）。 -->
     <video ref="sysAudioBridge" class="sys-audio-bridge"></video>
@@ -70,6 +70,43 @@
           </div>
         </template>
         <text class="upd-tip">{{ updTip }}</text>
+      </div>
+      </div>
+    </div>
+    <!-- 在线公告弹窗（GitCode dz56dz/BiliNext-Announcement：分页展示全部系统公告 + 最新普通公告） -->
+    <div v-else-if="ann.visible && annCurrent" class="upd">
+      <div class="upd-card">
+      <div class="upd-left">
+        <div class="upd-head">
+          <text class="upd-title">{{ annCurrent.title }}</text>
+          <text class="upd-ver" :style="themeStyles.accentText">{{ annCurrent.kindLabel }}</text>
+          <text v-if="ann.items.length > 1" class="upd-size">{{ (ann.index + 1) + ' / ' + ann.items.length }}</text>
+        </div>
+        <text class="upd-sub">{{ annCurrent.kind === 'system' ? '系统公告 · 重要通知' : '普通公告 · 最新通知' }}</text>
+        <scroller class="upd-scroll">
+          <template v-for="(ln, i) in annCurrent.lines">
+            <text v-if="ln" :key="'al' + annCurrent.id + '_' + i" class="upd-line">{{ ln }}</text>
+            <div v-else :key="'ag' + annCurrent.id + '_' + i" class="upd-gap"></div>
+          </template>
+          <text v-if="!annCurrent.lines.length" class="upd-line">（暂无公告正文）</text>
+        </scroller>
+      </div>
+      <div class="upd-right">
+        <template v-if="ann.items.length > 1">
+          <div class="upd-btn" @click="onAnnPrev">
+            <text class="upd-btn-t">{{ ann.index > 0 ? '上一页' : '已是第一页' }}</text>
+          </div>
+          <div class="upd-btn" @click="onAnnNext">
+            <text class="upd-btn-t">{{ ann.index < ann.items.length - 1 ? '下一页' : '已是最后一页' }}</text>
+          </div>
+        </template>
+        <div class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onAnnDismiss">
+          <text class="upd-btn-t-main">不再提示</text>
+        </div>
+        <div class="upd-btn" @click="onAnnClose">
+          <text class="upd-btn-t">关闭</text>
+        </div>
+        <text class="upd-tip">点击「不再提示」后不再展示本条公告，出现新公告时将再次提醒</text>
       </div>
       </div>
     </div>
@@ -1444,6 +1481,11 @@ import {
   dayKey,
   progressText
 } from '../../services/updater.js';
+import {
+  fetchAnnouncements,
+  normalizeAnnouncementState,
+  dismissAnnouncement
+} from '../../services/announcement.js';
 // 主页网格列数 + 尾部裁剪（用户要求 m11950-3：加载更多后条目数必须能被列数整除）
 import {
   GRID_COLS,
@@ -2092,6 +2134,12 @@ export default {
         tip: '',
         busy: false
       },
+      /* 在线公告弹窗状态（GitCode 公告仓库，分页展示全部系统公告 + 最新普通公告） */
+      ann: {
+        visible: false,
+        index: 0,
+        items: []
+      },
       /* 作者主页状态（mode === 'space'） */
       spaceOrders: SPACE_ORDERS,
       mySpaceOrders: MY_SPACE_ORDERS,
@@ -2233,6 +2281,11 @@ export default {
       }
       if (this.upd.stage === 'done') return '重新打开软件即可使用新版本';
       return '';
+    },
+    annCurrent() {
+      if (!this.ann || !Array.isArray(this.ann.items) || !this.ann.items.length) return null;
+      const idx = this.ann.index >= 0 && this.ann.index < this.ann.items.length ? this.ann.index : 0;
+      return this.ann.items[idx] || null;
     },
     // 搜索活跃类型的条目视图（三分栏：视频/图文/直播各自缓存，切换零请求）
     searchItems() {
@@ -3367,6 +3420,7 @@ export default {
         await this.selectTab('rcmd'); // 首屏加载：此刻登录 Cookie 已就位 → 个性化推荐
         this.refreshMsgUnread();
         this.autoCheckUpdate();
+        this.autoCheckAnnouncement();
       }
     },
 
@@ -8995,6 +9049,56 @@ export default {
 
     updHide() {
       this.upd = Object.assign({}, this.upd, { visible: false, busy: false });
+    },
+
+    /* ---------- 在线公告（GitCode BiliNext-Announcement） ---------- */
+    async autoCheckAnnouncement() {
+      try {
+        const st = normalizeAnnouncementState(await getJson(KEYS.announcement, null));
+        const r = await fetchAnnouncements(st);
+        if (!r || !r.ok || !Array.isArray(r.items) || !r.items.length) return;
+        this.ann = { visible: true, index: 0, items: r.items };
+        logWarn('[bili] ann loaded count=' + r.items.length);
+      } catch (e) {
+        logWarn('[bili] ann check error: ' + ((e && e.message) || e));
+      }
+    },
+
+    onAnnPrev() {
+      if (this.ann.index > 0) {
+        this.ann = Object.assign({}, this.ann, { index: this.ann.index - 1 });
+      }
+    },
+
+    onAnnNext() {
+      if (this.ann.index < this.ann.items.length - 1) {
+        this.ann = Object.assign({}, this.ann, { index: this.ann.index + 1 });
+      }
+    },
+
+    async onAnnDismiss() {
+      const cur = this.annCurrent;
+      if (!cur) {
+        this.ann = Object.assign({}, this.ann, { visible: false });
+        return;
+      }
+      try {
+        const st = normalizeAnnouncementState(await getJson(KEYS.announcement, null));
+        const next = dismissAnnouncement(st, cur.id);
+        await setJson(KEYS.announcement, next);
+      } catch (e) {}
+      const rest = this.ann.items.filter((it) => it && it.id !== cur.id);
+      if (!rest.length) {
+        this.ann = { visible: false, index: 0, items: [] };
+      } else {
+        const nextIdx = this.ann.index >= rest.length ? rest.length - 1 : this.ann.index;
+        this.ann = { visible: true, index: nextIdx, items: rest };
+      }
+      logWarn('[bili] ann dismissed ' + cur.id);
+    },
+
+    onAnnClose() {
+      this.ann = Object.assign({}, this.ann, { visible: false });
     },
 
     // 「暂不更新」/「关闭」：只关窗，不写任何持久状态（下次进软件还会提醒）
