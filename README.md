@@ -136,6 +136,8 @@ npm run build
 - `native/iot-miniapp-sdk/include` 与 `native/stubs*/` 下的官方 SDK 头文件及系统运行时库副本版权归各自原权利人所有，不适用本仓库 GPL-3.0 协议，详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - 使用本软件时请遵守相关平台用户协议，账号安全与使用风险由使用者自行承担。
 
-## 许可证
+## 许可证与衍生项目约定
 
-[GPL-3.0](LICENSE)
+本项目采用 [GPL-3.0](LICENSE) 开源协议发布：
+- 基于本项目进行二次开发、修改或分发时，须遵守 **GPL-3.0** 协议条款：以相同协议开源衍生代码、保留原有版权与许可声明，并明确标明修改内容及项目出处（[GitHub](https://github.com/56dz/BiliNext) / [GitCode](https://gitcode.com/dz56dz/BiliNext)）。
+- **作者特别请求（品牌与图标规范）**：恳请所有基于 **BiliNext** 二次开发并上架应用商店或公开发布的衍生项目，**勿继续使用「BiliNext」作为应用名称，亦勿沿用本项目的相同应用图标**，以免与原版产生混淆并便于用户区分不同维护版本。感谢理解与配合。
