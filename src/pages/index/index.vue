@@ -17,7 +17,7 @@
           <!-- 版本徽标与包大小只在「真的有一个待装的包」时才有意义：
                已是最新 / 检查失败这两种状态下标题里已经有版本号，再挂一枚
                同样的 v3.5.5 徽标就是自己跟自己重复，右上也挤。 -->
-          <text v-if="updShowMeta && upd.release" class="upd-ver">{{ upd.release.tag }}</text>
+          <text v-if="updShowMeta && upd.release" class="upd-ver" :style="themeStyles.accentText">{{ upd.release.tag }}</text>
           <text v-if="updShowMeta && updSizeText" class="upd-size">{{ updSizeText }}</text>
         </div>
         <text class="upd-sub">{{ upd.message }}</text>
@@ -38,10 +38,10 @@
              写死「直连 GitHub」在 GitCode 主通道下就是错的，用户会以为点了也白点。
              第二个按钮是换源：两个平台的网络可达性互补，GitCode 挂了还能直连 GitHub。 -->
         <template v-if="upd.mode === 'auto' && upd.stage === 'ready'">
-          <div class="upd-btn upd-btn-main" @click="onUpdInstall()">
+          <div class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onUpdInstall()">
             <text class="upd-btn-t-main">立即更新（直连 {{ updSourceLabel }}）</text>
           </div>
-          <div class="upd-btn upd-btn-main" @click="onUpdInstallFrom(updAltSource)">
+          <div class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onUpdInstallFrom(updAltSource)">
             <text class="upd-btn-t-main">立即更新（直连 {{ updAltLabel }}）</text>
           </div>
           <div class="upd-btn" @click="onUpdSkip">
@@ -53,7 +53,7 @@
         </template>
         <!-- 「我的」页手动检测：2 个按钮（下载源由 onUpdInstall 自动换源，不给用户选） -->
         <template v-else-if="upd.mode === 'manual' && upd.stage === 'ready'">
-          <div class="upd-btn upd-btn-main" @click="onUpdInstall(updAltSource)">
+          <div class="upd-btn upd-btn-main" :style="themeStyles.accentBg" @click="onUpdInstall(updAltSource)">
             <text class="upd-btn-t-main">立即更新</text>
           </div>
           <div class="upd-btn" @click="onUpdClose">

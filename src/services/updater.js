@@ -52,14 +52,14 @@ export const SOURCES = [
     label: 'GitCode',
     api: API_GITCODE,
     repoUrl: REPO_GITCODE_URL,
-    headers: { 'User-Agent': 'PenBili-Updater', Accept: 'application/json' }
+    headers: { 'User-Agent': 'BiliNext-Updater', Accept: 'application/json' }
   },
   {
     id: 'github',
     label: 'GitHub',
     api: API_LATEST,
     repoUrl: REPO_URL,
-    headers: { 'User-Agent': 'PenBili-Updater', Accept: 'application/vnd.github+json' }
+    headers: { 'User-Agent': 'BiliNext-Updater', Accept: 'application/vnd.github+json' }
   }
 ];
 
@@ -393,7 +393,7 @@ export async function fetchLatestRelease(onlyId) {
     try {
       const r = await httpGet(src.api, {
         timeout: 12000,
-        headers: Object.assign({}, src.headers, { 'User-Agent': 'PenBili-Updater/' + APP_VERSION })
+        headers: Object.assign({}, src.headers, { 'User-Agent': 'BiliNext-Updater/' + APP_VERSION })
       });
       const code = r && typeof r.statusCode === 'number' ? r.statusCode : 0;
       if (code && code !== 200) {
