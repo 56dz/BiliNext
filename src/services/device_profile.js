@@ -119,7 +119,7 @@ export const X7P_DEFAULTS = {
 };
 
 export const X7_DEFAULTS = {
-  width: 960, height: 266, planeId: -1, swScale: 2, panelXOffset: 0,
+  width: 960, height: 266, planeId: -1, swScale: 2,
   barOverlay: true
 };
 
@@ -331,8 +331,8 @@ export function buildProfile(input) {
     bufScale: bufScale,
     /* 【PR #5】控制条是否浮在画面上，见 play_session.js 的 reserveBottom。 */
     barOverlay: preset.barOverlay !== false,
-    videoArea: { x: isPortrait ? 0 : layout.play.left, y: 0, width: layout.play.videoW, height: layout.play.videoH },
-    liveVideoArea: { x: isPortrait ? 0 : layout.play.left, y: 0, width: layout.play.videoW, height: isPortrait ? layout.play.videoH : height }
+    videoArea: { x: isPortrait ? 0 : layout.play.left, y: isPortrait ? layout.play.leftColH : 0, width: layout.play.videoW, height: layout.play.videoH },
+    liveVideoArea: { x: isPortrait ? 0 : layout.play.left, y: isPortrait ? layout.play.leftColH : 0, width: layout.play.videoW, height: isPortrait ? layout.play.videoH : height }
   };
 }
 

@@ -249,9 +249,24 @@ export const MAX_DECODE_PIXELS = 1920 * 1080;
 export async function resolveLiveUrl(ctx, item) {
   const roomid = Number(item && item.roomid) || 0;
   if (!(roomid > 0)) return { ok: false, stage: 'param', message: '直播间号无效' };
+  let preferHls = false;
+  if (ctx && typeof ctx.hasFlvDemuxMemo === 'boolean') {
+    preferHls = !ctx.hasFlvDemuxMemo;
+  } else if (ctx && ctx.player && typeof ctx.player.info === 'function') {
+    try {
+      const pinfo = await ctx.player.info();
+      if (pinfo && pinfo.ok && typeof pinfo.hasFlvDemux === 'boolean') {
+        ctx.hasFlvDemuxMemo = pinfo.hasFlvDemux;
+        preferHls = !pinfo.hasFlvDemux;
+      }
+    } catch (e) {
+      /* 探测失败保持默认 FLV */
+    }
+  }
   const r = await fetchLivePlayUrl(ctx.client, roomid, {
     log: ctx.log,
-    qn: liveQnFor(ctx.videoSettings)
+    qn: liveQnFor(ctx.videoSettings),
+    preferHls: preferHls
   });
   if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
   if (!r.ok) return r;

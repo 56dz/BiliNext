@@ -64,7 +64,9 @@ export function joinCodecUrl(codec) {
 }
 
 /* 优先级：flv/avc > flv/hevc > hls ts/avc > 其它。返回选中项与全部候选（日志用）。 */
-export function pickCodec(streams) {
+export function pickCodec(streams, opts) {
+  const o = opts || {};
+  const preferHls = !!o.preferHls;
   const cands = [];
   const list = Array.isArray(streams) ? streams : [];
   for (const s of list) {
@@ -97,21 +99,28 @@ export function pickCodec(streams) {
    *   3) 分辨率相同时按码率/未登录可得的 qn 兜底。
    * 注：未登录上限 qn=250，房间若只提供 720p 就只能在 720p 里选最低的。 */
   const score = (x) => {
+    if (preferHls) {
+      if (x.proto === 'http_hls' && (x.format === 'fmp4' || x.format === 'ts') && x.codec === 'avc') return 0;
+      if (x.proto === 'http_hls' && (x.format === 'fmp4' || x.format === 'ts')) return 1;
+      if ((x.format === 'fmp4' || x.format === 'ts') && x.codec === 'avc') return 2;
+      if (x.format === 'fmp4' || x.format === 'ts') return 3;
+      if (x.codec === 'avc') return 4;
+      return 5;
+    }
     if (x.proto === 'http_stream' && x.format === 'flv' && x.codec === 'avc') return 0;
     if (x.proto === 'http_stream' && x.format === 'flv') return 1;
     if (x.format === 'ts' && x.codec === 'avc') return 2;
     if (x.codec === 'avc') return 3;
     return 4;
   };
+  const isNonFlv = (x) => (x.proto === 'http_hls' || x.format === 'ts' || x.format === 'fmp4') ? 0 : 1;
   const pixels = (x) => (x.width > 0 && x.height > 0 ? x.width * x.height : Number.MAX_SAFE_INTEGER);
   const usable = cands.filter((x) => !!x.url);
-  /* **分辨率优先于协议/编码**（v3.0.4，真机踩坑后修正）：
-   * 一开始写成「先按 score 排、同档内再按分辨率」，结果设备带登录态时服务端把
-   * 1920x1080@60 也标成 http_stream/flv/avc（score=0），和 480p 同档 → 仍选中 1080p，
-   * 卡顿照旧。现在改成先比像素数：笔端 432x240 的视频区，任何高于 720p 的流都是
-   * 纯粹的 CPU 浪费，而 mppvideodec 的 rotation 又让解码慢 2.89x。
-   * 只在分辨率完全相同时才用 score（flv/avc 优先）与 qn 兜底。 */
   usable.sort((a, b) => {
+    if (preferHls) {
+      const df = isNonFlv(a) - isNonFlv(b);
+      if (df !== 0) return df;
+    }
     const dp = pixels(a) - pixels(b);
     if (dp !== 0) return dp;
     const d = score(a) - score(b);
@@ -123,7 +132,7 @@ export function pickCodec(streams) {
 
 /* playinfo 响应 → {ok, url, qn, width, height, acceptQn, candidates}
  * | {ok:false, stage, code?, message} */
-export function parsePlayInfo(res) {
+export function parsePlayInfo(res, opts) {
   if (!res || res.ok !== true) {
     return {
       ok: false,
@@ -140,7 +149,7 @@ export function parsePlayInfo(res) {
   if (!pu || !Array.isArray(pu.stream) || pu.stream.length === 0) {
     return { ok: false, stage: 'parse', message: '服务端未返回播放流' };
   }
-  const picked = pickCodec(pu.stream);
+  const picked = pickCodec(pu.stream, opts);
   if (!picked.best) {
     return { ok: false, stage: 'parse', message: '没有可用的直播流地址' };
   }
@@ -174,7 +183,7 @@ export async function fetchLivePlayUrl(client, roomid, opts) {
       res.data.playurl_info.playurl.stream) || [];
     o.log('[bili] live playinfo streams=' + n.length);
   }
-  const parsed = parsePlayInfo(res);
+  const parsed = parsePlayInfo(res, { preferHls: !!o.preferHls });
   /* 落一条选流日志：真机「一秒一卡」排查时必须能一眼看出选中的是哪条流。
    * 1080p60 + mppvideodec rotation 会慢 2.9x（实测 14.7MB 从 35s 变 101s），
    * 所以这里把分辨率打出来，方便确认 pickCodec 的低分辨率优先是否真的生效。 */

@@ -535,34 +535,26 @@ static pid_t spawn_ffmpeg(const char *fifo, const char *input, const char *input
 
     argv[i++] = (char *)"-c";
     argv[i++] = (char *)"copy";
-    /*
-     * 【A/V 同步修复（问题 1，goal-b29d60aa）】必须 -copyts：
-     *
-     * 旧行为（无 -copyts）：双路 ffmpeg 各自把输出 PTS 重基到 0 ——
-     *   视频 -ss T -c copy 实际从关键帧 K（≤ T）开始输出，内容 K 的 PTS=0；
-     *   音频 -ss T 精确从 T 开始输出，内容 T 的 PTS 也=0。
-     * 两路都在 GStreamer 时钟 0 起播 → 视频显示内容 K、音频播内容 T，
-     * 内容差 T-K（B 站 m4s 关键帧间隔常见 1~2s）→ 用户听到「音频快 1~2 秒」。
-     *
-     * -copyts 保留原始（相对分片起点的）PTS：视频首帧 PTS≈K、音频首帧 PTS≈T。
-     * matroskademux 下基准时钟取全管线最小 PTS=K → 视频时钟 0 渲染内容 K；
-     * 音频缓冲 PTS=T 要等到时钟 T-K 才播 —— 时钟 T-K 时视频恰好显示内容 K+(T-K)=T。
-     * 内容逐帧对齐，起播时音频侧会静默等 T-K（kmssink 先 preroll，符合预期）。
-     *
-     * 注意：-copyts 时 -avoid_negative_ts make_zero 会与之冲突（copyts 语义
-     * 就是保留原始 ts 不做移位），所以删掉 make_zero。实测分片 PTS 从 0 附近
-     * 开始，不会出现大数值 PTS 溢出问题。
-     */
-    argv[i++] = (char *)"-copyts";
-    argv[i++] = (char *)"-fflags";
-    argv[i++] = (char *)"+genpts";
-    if (have_t) {
-        argv[i++] = (char *)"-t";
-        argv[i++] = tlimit;
+    if (durationMs < 0) {
+        argv[i++] = (char *)"-fflags";
+        argv[i++] = (char *)"+genpts";
+        argv[i++] = (char *)"-avoid_negative_ts";
+        argv[i++] = (char *)"make_zero";
+        argv[i++] = (char *)"-f";
+        argv[i++] = (char *)"mpegts";
+        argv[i++] = (char *)"-";
+    } else {
+        argv[i++] = (char *)"-copyts";
+        argv[i++] = (char *)"-fflags";
+        argv[i++] = (char *)"+genpts";
+        if (have_t) {
+            argv[i++] = (char *)"-t";
+            argv[i++] = tlimit;
+        }
+        argv[i++] = (char *)"-f";
+        argv[i++] = (char *)"matroska";
+        argv[i++] = (char *)"-";
     }
-    argv[i++] = (char *)"-f";
-    argv[i++] = (char *)"matroska";
-    argv[i++] = (char *)"-";
     argv[i] = NULL;
 
     /* 【P1-4】每次 spawn 都把完整 argv 打一遍（元素一行，长值截中间） */

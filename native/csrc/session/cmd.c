@@ -633,17 +633,44 @@ static int mixer_cset_pct(int card, int numid, int pct) {
     return 1;
 }
 
+static const char *find_board_audio_section(const char *json) {
+    static const char *tokens[] = {"Y02", "Orange", "Y07", "Almond", "Cherry", "Melon", NULL};
+    char model[128];
+    int i;
+    if (!json || !json[0]) return json;
+    model[0] = '\0';
+    if (pb2_read_small_file("/proc/device-tree/model", model, sizeof(model)) <= 0) {
+        pb2_read_small_file("/sys/firmware/devicetree/base/model", model, sizeof(model));
+    }
+    if (model[0]) {
+        for (i = 0; tokens[i]; i++) {
+            if (strstr(model, tokens[i]) != NULL) {
+                const char *hit = strstr(json, tokens[i]);
+                if (hit) return hit;
+            }
+        }
+    }
+    return json;
+}
+
 static void detect_speaker_audio_cfg(void) {
-    char buf[4096];
+    static char buf[16384];
     char tmp[64];
     int card = -1, numid = -1;
     if (g_audio_cfg.inited) return;
     g_audio_cfg.inited = 1;
 
     if (pb2_read_small_file("/etc/youdao_hal_audio_config.json", buf, sizeof(buf)) > 0) {
-        if (parse_json_int_field(buf, "speaker_card_id", &card) == 0 && card >= 0) {
+        const char *sec = find_board_audio_section(buf);
+        if (parse_json_int_field(sec, "speaker_card_id", &card) != 0 && sec != buf) {
+            parse_json_int_field(buf, "speaker_card_id", &card);
+        }
+        if (card >= 0) {
             g_audio_cfg.spk_card = card;
-            if (parse_json_int_field(buf, "speaker_vol_ctl_numid", &numid) == 0 && numid > 0) {
+            if (parse_json_int_field(sec, "speaker_vol_ctl_numid", &numid) != 0 && sec != buf) {
+                parse_json_int_field(buf, "speaker_vol_ctl_numid", &numid);
+            }
+            if (numid > 0) {
                 g_audio_cfg.spk_numid = numid;
             }
             pb2_logf("mixer: hal_audio_config card=%d numid=%d", g_audio_cfg.spk_card,

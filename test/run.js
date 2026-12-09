@@ -7722,11 +7722,45 @@ async function main() {
     assert.strictEqual(sx.layout.isPortrait, true);
     assert.strictEqual(sx.layout.play.videoW, 568);
     assert.strictEqual(sx.layout.play.videoH, 320);
+    assert.strictEqual(sx.videoArea.y, sx.layout.play.leftColH, 'Space X 竖屏 videoArea.y 须与 pleft 高度对齐');
+    assert.strictEqual(sx.liveVideoArea.y, sx.layout.play.leftColH);
 
     const x7 = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPX7-1' } });
     assert.strictEqual(x7.name, 'x7');
     assert.strictEqual(x7.planeId, -1, 'X7 不应沿用 X6 Pro 硬编码 planeId=76');
+    assert.strictEqual(x7.panelXOffset, 107, 'X7 panelXOffset 须为 107');
     assert.strictEqual(x7.swScale, 2);
+
+    const psMod = await import('../src/services/play_session.js');
+    const liveRes = await psMod.resolveLiveUrl({
+      player: { info: async () => ({ ok: true, hasFlvDemux: false }) },
+      client: {
+        request: async () => ({
+          ok: true,
+          data: {
+            live_status: 1,
+            uid: 123,
+            playurl_info: {
+              playurl: {
+                stream: [
+                  {
+                    protocol_name: 'http_stream',
+                    format: [{ format_name: 'flv', codec: [{ codec_name: 'avc', current_qn: 150, media_info: { width: 852, height: 480 }, base_url: '/live/a.flv', url_info: [{ host: 'https://live.example.com', extra: '' }] }] }]
+                  },
+                  {
+                    protocol_name: 'http_hls',
+                    format: [{ format_name: 'ts', codec: [{ codec_name: 'avc', current_qn: 150, media_info: { width: 1280, height: 720 }, base_url: '/live/a.m3u8', url_info: [{ host: 'https://live.example.com', extra: '' }] }] }]
+                  }
+                ]
+              }
+            }
+          }
+        })
+      },
+      videoSettings: {}
+    }, { roomid: 999, title: 'test' });
+    assert.strictEqual(liveRes.ok, true);
+    assert.ok(liveRes.url.includes('.m3u8'), 'hasFlvDemux=false 时 resolveLiveUrl 须优先选择 HLS 流而非 FLV');
 
     const x3s = dp.buildProfile({ env: { width: 800, height: 254, model: 'YDPX3S' } });
     assert.strictEqual(x3s.name, 'x3s');

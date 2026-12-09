@@ -3662,7 +3662,7 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
 
     if (!src_already_open) {
         if (pb2_src_open(&g_w.src, req->input, req->input2, req->userAgent, req->referer,
-                         req->startMs, req->durationMs) != 0) {
+                         req->startMs, g_w.is_live ? -1 : req->durationMs) != 0) {
             pb2_stats_patch_error(&g_w.stats, PB2_E_OPEN_FAILED, "media source open failed");
             return -1;
         }
@@ -3698,7 +3698,8 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
      */
     if (g_w.src.is_http) {
         n = snprintf(desc, sizeof(desc),
-                     "filesrc location=\"%s\" blocksize=65536 ! matroskademux name=vd", loc1);
+                     "filesrc location=\"%s\" blocksize=65536 ! %s name=vd", loc1,
+                     g_w.is_live ? "tsdemux" : "matroskademux");
     } else {
         dmx = pick_demuxer(g_w.src.location, &raw1);
         if (raw1) {
