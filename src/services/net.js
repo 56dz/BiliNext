@@ -294,3 +294,17 @@ export async function httpGetTextNative(url, opts) {
   const r = await httpGetBinary(url, opts);
   return { statusCode: r.statusCode, body: utf8Decode(r.body), errorMessage: r.errorMessage };
 }
+
+// POST JSON body（走 native httpjson，避免 jsapi.http 对 data 的二次 JSON 序列化）
+export async function httpPostJson(url, payload, opts) {
+  const o = opts || {};
+  const headers = Object.assign(
+    {
+      'Content-Type': 'application/json',
+      Accept: 'application/json'
+    },
+    o.headers || {}
+  );
+  const bodyStr = typeof payload === 'string' ? payload : JSON.stringify(payload == null ? {} : payload);
+  return httpPostForm(url, bodyStr, { headers: headers, timeout: o.timeout || 20000 });
+}

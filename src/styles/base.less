@@ -3228,6 +3228,348 @@
   lines: 1;
 }
 
+.nx-feedback-btn {
+  height: 12.782vh;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  margin-right: 0.8333vw;
+  border-radius: 1.0417vw;
+  border-width: 1px;
+  border-color: @card-border-color;
+  background-color: @card-background-color;
+  justify-content: center;
+  align-items: center;
+}
+
+.nx-feedback-btn:active {
+  opacity: 0.78;
+}
+
+.nx-feedback-t {
+  font-size: 1.1458vw;
+  color: @text-color;
+  lines: 1;
+}
+
+/* ---------- 工单反馈弹窗（整页替换填表卡片） ---------- */
+.tk-card {
+  width: 86vw;
+  height: 92.4812vh;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 1.4583vw;
+  background-color: @card-background-color;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+  padding-left: 1.6667vw;
+  padding-right: 1.6667vw;
+  padding-top: 3.0075vh;
+  padding-bottom: 3.0075vh;
+}
+
+.tk-head {
+  height: 6.7669vh;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tk-title {
+  font-size: 1.5625vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+}
+
+.tk-hint {
+  font-size: 1.0938vw;
+  color: @text-color-dim;
+  lines: 1;
+}
+
+.tk-scroll {
+  width: 82.6vw;
+  height: 64.6617vh;
+  margin-top: 1.1278vh;
+  margin-bottom: 1.1278vh;
+}
+
+.tk-meta-row {
+  width: 82.6vw;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.5038vh;
+}
+
+.tk-chip {
+  height: 9.7744vh;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  margin-right: 0.7292vw;
+  border-radius: 0.8333vw;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+  background-color: @ctrl-background;
+  flex-direction: row;
+  align-items: center;
+}
+
+.tk-chip:active {
+  opacity: 0.8;
+}
+
+.tk-chip-k {
+  font-size: 1.0417vw;
+  color: @text-color-dim;
+  margin-right: 0.5208vw;
+  lines: 1;
+}
+
+.tk-chip-v {
+  font-size: 1.1458vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+}
+
+.tk-freq-wrap {
+  height: 9.7744vh;
+  padding-left: 0.8333vw;
+  padding-right: 0.4167vw;
+  border-radius: 0.8333vw;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+  background-color: @ctrl-background;
+  flex-direction: row;
+  align-items: center;
+}
+
+.tk-freq-btn {
+  height: 7.1429vh;
+  padding-left: 0.9375vw;
+  padding-right: 0.9375vw;
+  margin-left: 0.4167vw;
+  border-radius: 0.625vw;
+  border-width: 1px;
+  border-color: rgba(255, 255, 255, 0);
+  justify-content: center;
+  align-items: center;
+}
+
+.tk-freq-t {
+  font-size: 1.0938vw;
+  lines: 1;
+}
+
+.tk-field {
+  width: 82.6vw;
+  margin-bottom: 1.5038vh;
+  padding-left: 1.1458vw;
+  padding-right: 1.1458vw;
+  padding-top: 1.5038vh;
+  padding-bottom: 1.5038vh;
+  border-radius: 0.9375vw;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+  background-color: @ctrl-background;
+  flex-direction: row;
+  align-items: center;
+}
+
+.tk-field:active {
+  opacity: 0.82;
+}
+
+.tk-field-label {
+  width: 11.5vw;
+  font-size: 1.1458vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+}
+
+.tk-field-val {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0%;
+  font-size: 1.1458vw;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.tk-half-row {
+  width: 82.6vw;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-bottom: 1.5038vh;
+}
+
+.tk-half-field {
+  width: 40.6vw;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  padding-top: 1.5038vh;
+  padding-bottom: 1.5038vh;
+  border-radius: 0.9375vw;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+  background-color: @ctrl-background;
+  flex-direction: row;
+  align-items: center;
+}
+
+.tk-half-field:active {
+  opacity: 0.82;
+}
+
+.tk-half-label {
+  width: 8.5vw;
+  font-size: 1.0938vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+}
+
+.tk-foot {
+  height: 12.0301vh;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tk-status {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0%;
+  font-size: 1.1458vw;
+  color: @text-color-dim;
+  margin-right: 1.25vw;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.tk-foot-btns {
+  flex-direction: row;
+  align-items: center;
+}
+
+.tk-btn {
+  width: 12.5vw;
+  height: 12.0301vh;
+  margin-left: 1.0417vw;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1.0417vw;
+  background-color: @ctrl-background;
+}
+
+.tk-btn:active {
+  opacity: 0.78;
+}
+
+.tk-btn-main {
+  background-color: @accent;
+}
+
+.tk-btn-t {
+  font-size: 1.25vw;
+  color: @text-color;
+  lines: 1;
+}
+
+.tk-btn-t-main {
+  font-size: 1.25vw;
+  font-weight: 600;
+  color: #ffffff;
+  lines: 1;
+}
+
+/* ---------- 赞助开发者二维码弹窗 ---------- */
+.sp-card {
+  width: 58vw;
+  height: 87.218vh;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 1.4583vw;
+  background-color: @card-background-color;
+  border-width: 1px;
+  border-style: solid;
+  border-color: @card-border-color;
+  padding-left: 2.0833vw;
+  padding-right: 2.0833vw;
+  padding-top: 5.2632vh;
+  padding-bottom: 5.2632vh;
+}
+
+.sp-qr-box {
+  padding-left: 6px;
+  padding-right: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  background-color: #ffffff;
+  border-radius: 0.9375vw;
+  align-items: center;
+  justify-content: center;
+  margin-right: 2.0833vw;
+  flex-shrink: 0;
+}
+
+.sp-info {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0%;
+  height: 76.6917vh;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.sp-info-top {
+  flex-direction: column;
+}
+
+.sp-title {
+  font-size: 1.7708vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+}
+
+.sp-sub {
+  margin-top: 2.2556vh;
+  font-size: 1.25vw;
+  font-weight: 600;
+  lines: 2;
+}
+
+.sp-desc {
+  margin-top: 2.2556vh;
+  font-size: 1.0938vw;
+  color: @text-color-dim;
+  lines: 2;
+}
+
+.sp-close-btn {
+  width: 28vw;
+  height: 12.782vh;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1.0417vw;
+  background-color: @accent;
+}
+
+.sp-close-btn:active {
+  opacity: 0.78;
+}
+
 .nx-seg-wrap {
   height: 12.782vh;
   border-radius: 1.0417vw;

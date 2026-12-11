@@ -7859,6 +7859,153 @@ async function main() {
     assert.ok(typeof res.error === 'string' && res.error.length > 0, '缺少 global 时 InputSession.open 须优雅降级');
   });
 
+  // ---------------- 工单反馈（GitCode Issue + 近30分钟日志）----------------
+  const fb = await import('../src/services/feedback.js');
+  const fbPlayer = await import('../src/services/player.js');
+  const stLog = await import('../src/services/storage.js');
+
+  test('feedback: getRecentLogs 只保留 30 分钟窗口内日志', () => {
+    stLog.clearRecentLogs();
+    stLog.logWarn('[test] line-a');
+    stLog.logWarn('[test] line-b');
+    const now = Date.now();
+    const recent = stLog.getRecentLogs(30 * 60 * 1000, now);
+    assert.ok(recent.length >= 2);
+    assert.strictEqual(recent[recent.length - 1].msg, '[test] line-b');
+    // 若把当前时间拨快 31 分钟，旧日志应被窗口过滤
+    const expired = stLog.getRecentLogs(30 * 60 * 1000, now + 31 * 60 * 1000);
+    assert.strictEqual(expired.length, 0);
+  });
+
+  test('feedback: filterNativeLogWindow 仅保留近 30 分钟（1800s）日志并脱敏', () => {
+    const raw = [
+      '[100.000] old-line-before-window',
+      '[1500.500] boundary-old-line',
+      '[2000.000] kept-line-1 SESSDATA=secret123',
+      'continuation-kept',
+      '[3700.000] kept-line-latest access_token=tok999'
+    ].join('\n');
+    const out = fb.filterNativeLogWindow(raw, 1800, 8000);
+    assert.ok(out.indexOf('old-line-before-window') < 0, '超过30分钟的日志应过滤');
+    assert.ok(out.indexOf('boundary-old-line') < 0, '3700-1800=1900 之前的日志应过滤');
+    assert.ok(out.indexOf('kept-line-1') >= 0);
+    assert.ok(out.indexOf('continuation-kept') >= 0);
+    assert.ok(out.indexOf('kept-line-latest') >= 0);
+    assert.ok(out.indexOf('secret123') < 0 && out.indexOf('tok999') < 0, '敏感凭据必须脱敏');
+  });
+
+  test('feedback: submitFeedback 按 BiliNext-Report README 模板与 GitCode v5 契约推送 Issue', async () => {
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x6p', 'YDPX6-1'), 'X6 Pro');
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x7', 'YDPX7-1'), 'X7');
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x7p', 'YDPY02'), 'X7 Pro');
+    assert.strictEqual(fb.mapProfileToDeviceLabel('p5', 'YDPP5-1'), 'P5');
+    // 当 $falcon.env.deviceModel 为通用 "HaaS UI" 时，原生 boardModel/osBuild 须覆盖纠正
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x6p', 'HaaS UI', { boardModel: 'Rockchip RK3562 Orange Board' }), 'X7');
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x6p', 'HaaS UI', { boardModel: 'Rockchip RK3562 MELON LP4 V10 Board' }), 'X6 Pro');
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x6p', 'HaaS UI', { boardModel: 'RK3562_Y02_V0' }), 'X7 Pro');
+    assert.strictEqual(fb.mapProfileToDeviceLabel('x6p', 'HaaS UI', { osBuild: 'Almond_V0' }), 'P5');
+
+    const hwRes = await fbPlayer.getHardwareInfo({
+      info: async () => ({
+        ok: true,
+        hardwareModel: 'X6 Pro',
+        boardModel: 'Rockchip RK3562 MELON LP4 V10 Board',
+        osBuild: '5.10 - rk3562_linux_melon_pro_defconfig'
+      })
+    });
+    assert.strictEqual(hwRes.hardwareModel, 'X6 Pro');
+    assert.strictEqual(hwRes.boardModel, 'Rockchip RK3562 MELON LP4 V10 Board');
+
+    let captured = null;
+    const fakePost = async (url, payload, opts) => {
+      captured = { url, payload, opts };
+      return { statusCode: 201, body: JSON.stringify({ number: 'I9ABC', html_url: 'https://gitcode.com/dz56dz/BiliNext-Report/issues/1' }) };
+    };
+    const r = await fb.submitFeedback({
+      form: {
+        deviceModel: 'X7',
+        appVersion: '1.0.3',
+        connectedDevice: 'AirPods Pro',
+        description: '在X7上播放视频偶发卡顿',
+        steps: '1. 打开首页\n2. 点击视频\n3. 30秒后卡顿',
+        expected: '流畅播放无卡顿',
+        actual: '画面停顿约2秒',
+        frequency: 'occasional'
+      },
+      jsLogs: [{ ts: 1700000000000, msg: '[bili] open play ok' }],
+      nativeLogText: '[1000.000] open start\n[1010.000] playing',
+      meta: {
+        appVersion: '1.0.3',
+        model: 'YDPX7-1',
+        profile: 'x7',
+        playerImpl: 'v2',
+        screen: '960x266',
+        boardModel: 'Rockchip RK3562 Orange Board',
+        osBuild: '5.10 - rk3562_linux_orange_defconfig'
+      },
+      token: 'TEST_TOKEN_ONLY',
+      postJson: fakePost
+    });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.number, 'I9ABC');
+    assert.strictEqual(captured.url, 'https://api.gitcode.com/api/v5/repos/dz56dz/issues?access_token=TEST_TOKEN_ONLY');
+    assert.strictEqual(captured.payload.repo, 'BiliNext-Report');
+    assert.ok(captured.payload.title.indexOf('[工单反馈][v1.0.3][X7]') === 0);
+    const body = captured.payload.body;
+    assert.ok(body.indexOf('### 基本信息') >= 0);
+    assert.ok(body.indexOf('**设备型号**：X7（系统标识：YDPX7-1）') >= 0);
+    assert.ok(body.indexOf('**BiliNext 版本**：v1.0.3') >= 0);
+    assert.ok(body.indexOf('**连接设备**：AirPods Pro') >= 0);
+    assert.ok(body.indexOf('### 问题描述') >= 0 && body.indexOf('在X7上播放视频偶发卡顿') >= 0);
+    assert.ok(body.indexOf('### 复现步骤') >= 0 && body.indexOf('1. 打开首页') >= 0);
+    assert.ok(body.indexOf('### 预期结果与实际结果') >= 0);
+    assert.ok(body.indexOf('**预期结果**：流畅播放无卡顿') >= 0);
+    assert.ok(body.indexOf('**实际结果**：画面停顿约2秒') >= 0);
+    assert.ok(body.indexOf('### 复现频率') >= 0);
+    assert.ok(body.indexOf('- [ ] 必现') >= 0 && body.indexOf('- [x] 偶现') >= 0);
+    assert.ok(body.indexOf('硬件主板：Rockchip RK3562 Orange Board') >= 0);
+    assert.ok(body.indexOf('### 补充材料') >= 0);
+    assert.ok(body.indexOf('[bili] open play ok') >= 0);
+    assert.ok(body.indexOf('[1010.000] playing') >= 0);
+  });
+
+  test('feedback: submitFeedback 空内容或 HTTP 失败时抛可读错误且不泄露 token', async () => {
+    let threwEmpty = false;
+    try {
+      await fb.submitFeedback({ content: '   ' });
+    } catch (e) {
+      threwEmpty = true;
+    }
+    assert.strictEqual(threwEmpty, true);
+
+    let errText = '';
+    try {
+      await fb.submitFeedback({
+        content: '测试失败路径',
+        token: 'SECRET_TOK_XYZ',
+        postJson: async () => ({ statusCode: 401, body: JSON.stringify({ message: 'Unauthorized access_token=SECRET_TOK_XYZ' }) })
+      });
+    } catch (e) {
+      errText = e.message;
+    }
+    assert.ok(errText.indexOf('401') >= 0);
+    assert.ok(errText.indexOf('SECRET_TOK_XYZ') < 0, '错误信息不得泄露 token');
+  });
+
+  test('设置页接线: 关于与更新在第一条且含赞助开发者二维码弹窗', () => {
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const firstCatIdx = vueSrc.indexOf("setSettingsCat('app')");
+    const themeCatIdx = vueSrc.indexOf("setSettingsCat('theme')");
+    assert.ok(firstCatIdx > 0 && themeCatIdx > firstCatIdx, '关于与更新必须排在外观与主题之前');
+    assert.ok(vueSrc.indexOf("settingsCat: 'app'") >= 0, 'settingsCat 默认应选中 app（关于与更新）');
+    const sponsorIdx = vueSrc.indexOf('onOpenSponsor');
+    const checkUpdIdx = vueSrc.indexOf('onCheckUpdateTap');
+    assert.ok(sponsorIdx > 0 && checkUpdIdx > sponsorIdx, '赞助开发者入口必须排在关于与更新第一条');
+    assert.ok(vueSrc.indexOf('赞助开发者，赞赏页能留言提需求') >= 0);
+    assert.ok(vueSrc.indexOf('v-else-if="sponsorVisible"') >= 0, '赞助二维码弹窗必须使用整页替换');
+    assert.ok(fsx.existsSync(pathx.join(__dirname, '..', 'src', 'assets', 'sponsor_qr.png')));
+  });
+
 }
 
 main().then(

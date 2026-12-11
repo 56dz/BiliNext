@@ -103,13 +103,39 @@ function rawSet(key, value) {
   return writeChain;
 }
 
+const LOG_RING_MAX = 400;
+const LOG_RING = [];
+
 export function logWarn(msg) {
+  const text = String(msg == null ? '' : msg);
+  LOG_RING.push({ ts: Date.now(), msg: text });
+  if (LOG_RING.length > LOG_RING_MAX) {
+    LOG_RING.splice(0, LOG_RING.length - LOG_RING_MAX);
+  }
   // 设备日志只落 console.warn/error（console.log 不落盘）
   try {
-    console.warn(msg);
+    console.warn(text);
   } catch (e) {
     /* 忽略 */
   }
+}
+
+export function getRecentLogs(windowMs, nowMs) {
+  const win = typeof windowMs === 'number' && windowMs > 0 ? windowMs : 30 * 60 * 1000;
+  const now = typeof nowMs === 'number' && nowMs > 0 ? nowMs : Date.now();
+  const cutoff = now - win;
+  const out = [];
+  for (let i = 0; i < LOG_RING.length; i++) {
+    const it = LOG_RING[i];
+    if (it && it.ts >= cutoff) {
+      out.push({ ts: it.ts, msg: it.msg });
+    }
+  }
+  return out;
+}
+
+export function clearRecentLogs() {
+  LOG_RING.length = 0;
 }
 
 export async function getJson(key, fallback) {

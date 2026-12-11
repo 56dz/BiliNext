@@ -809,9 +809,114 @@ static JSValue js_status(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     return res;
 }
 
+static const char *hw_ci_strstr(const char *hay, const char *needle) {
+    size_t nlen;
+    if (!hay || !needle || !needle[0]) return NULL;
+    nlen = strlen(needle);
+    for (; *hay; hay++) {
+        size_t i;
+        for (i = 0; i < nlen; i++) {
+            char a = hay[i];
+            char b = needle[i];
+            if (!a) return NULL;
+            if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+            if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+            if (a != b) break;
+        }
+        if (i == nlen) return hay;
+    }
+    return NULL;
+}
+
+static void trim_ascii_tail(char *s) {
+    size_t n;
+    if (!s) return;
+    n = strlen(s);
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t')) {
+        s[--n] = '\0';
+    }
+}
+
+static const char *match_hardware_label(const char *txt) {
+    if (!txt || !txt[0]) return "";
+    if (hw_ci_strstr(txt, "YDPX7 Pro") || hw_ci_strstr(txt, "YDPY02") ||
+        hw_ci_strstr(txt, "RK3562_Y02") || hw_ci_strstr(txt, "Y02") ||
+        hw_ci_strstr(txt, "X7 Pro")) {
+        return "X7 Pro";
+    }
+    if (hw_ci_strstr(txt, "Orange") || hw_ci_strstr(txt, "YDPX7") ||
+        hw_ci_strstr(txt, "YDPY01") || hw_ci_strstr(txt, "Y01")) {
+        return "X7";
+    }
+    if (hw_ci_strstr(txt, "Melon") || hw_ci_strstr(txt, "YDPX6") ||
+        hw_ci_strstr(txt, "X6 Pro")) {
+        return "X6 Pro";
+    }
+    if (hw_ci_strstr(txt, "Almond") || hw_ci_strstr(txt, "YDPP5")) {
+        return "P5";
+    }
+    return "";
+}
+
+static void extract_os_build_line(const char *osrel, char *out, size_t cap) {
+    const char *p;
+    size_t n = 0;
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!osrel || !osrel[0]) return;
+    p = strstr(osrel, "KERNEL=");
+    if (!p) p = strstr(osrel, "BUILD_INFO=");
+    if (!p) p = strstr(osrel, "PRETTY_NAME=");
+    if (!p) return;
+    while (*p && *p != '=') p++;
+    if (*p == '=') p++;
+    if (*p == '"') p++;
+    while (*p && *p != '"' && *p != '\n' && *p != '\r' && n + 1 < cap) {
+        out[n++] = *p++;
+    }
+    out[n] = '\0';
+    trim_ascii_tail(out);
+}
+
+static void read_hw_identity_once(const char **outBoard, const char **outOsBuild, const char **outHwModel) {
+    static int inited = 0;
+    static char board[160];
+    static char osBuild[192];
+    static char hwModel[32];
+    if (!inited) {
+        char osrel[1024];
+        const char *m = "";
+        board[0] = '\0';
+        osBuild[0] = '\0';
+        hwModel[0] = '\0';
+        if (pb2_read_small_file("/proc/device-tree/model", board, sizeof(board)) <= 0) {
+            pb2_read_small_file("/sys/firmware/devicetree/base/model", board, sizeof(board));
+        }
+        trim_ascii_tail(board);
+        osrel[0] = '\0';
+        if (pb2_read_small_file("/etc/os-release", osrel, sizeof(osrel)) > 0) {
+            extract_os_build_line(osrel, osBuild, sizeof(osBuild));
+        }
+        m = match_hardware_label(board);
+        if (!m[0]) m = match_hardware_label(osrel);
+        if (m[0]) {
+            snprintf(hwModel, sizeof(hwModel), "%s", m);
+        }
+        inited = 1;
+        pb2_logf("hw: board='%s' osBuild='%s' hwModel='%s'", board, osBuild, hwModel);
+    }
+    if (outBoard) *outBoard = board;
+    if (outOsBuild) *outOsBuild = osBuild;
+    if (outHwModel) *outHwModel = hwModel;
+}
+
 static JSValue js_info(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     JSValue res = JS_NewObject(ctx);
+    const char *board = "";
+    const char *osBuild = "";
+    const char *hwModel = "";
     (void)this_val; (void)argc; (void)argv;
+    read_hw_identity_once(&board, &osBuild, &hwModel);
     mk_bool(ctx, "ok", 1, res);
     mk_str(ctx, "module", PB2_MODULE_NAME, res);
     mk_str(ctx, "version", PB2_VERSION, res);
@@ -827,6 +932,9 @@ static JSValue js_info(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     mk_bool(ctx, "logOn", pb2_log_on(), res);
     mk_bool(ctx, "hasFlvDemux", pb2_session_has_flvdemux(), res);
     mk_int(ctx, "rssKb", (long long)pb2_rss_kb(), res);
+    mk_str(ctx, "boardModel", board, res);
+    mk_str(ctx, "osBuild", osBuild, res);
+    mk_str(ctx, "hardwareModel", hwModel, res);
     return res;
 }
 

@@ -526,6 +526,37 @@ export async function getConnectedBluetoothMac(modOverride) {
   return '';
 }
 
+// 读取 native 底层硬件标识（/proc/device-tree/model + /etc/os-release），
+// 解决部分固件下 $falcon.env.deviceModel 只返回通用串 "HaaS UI" 的问题。
+export async function getHardwareInfo(modOverride) {
+  const empty = { hardwareModel: '', boardModel: '', osBuild: '' };
+  const normalize = (r) => {
+    if (!r || typeof r !== 'object') return null;
+    const hw = typeof r.hardwareModel === 'string' ? r.hardwareModel.trim() : '';
+    const bd = typeof r.boardModel === 'string' ? r.boardModel.trim() : '';
+    const os = typeof r.osBuild === 'string' ? r.osBuild.trim() : '';
+    if (!hw && !bd && !os) return null;
+    return { hardwareModel: hw, boardModel: bd, osBuild: os };
+  };
+  try {
+    const m = modOverride || (await getPlayerModule());
+    if (m && typeof m.info === 'function') {
+      const hit = normalize(await m.info());
+      if (hit) return hit;
+    }
+  } catch (e) {}
+  if (!modOverride) {
+    try {
+      const r2 = await loadImpl('player2');
+      if (r2 && r2.cand && typeof r2.cand.info === 'function') {
+        const hit2 = normalize(await r2.cand.info());
+        if (hit2) return hit2;
+      }
+    } catch (e) {}
+  }
+  return empty;
+}
+
 // 拉起系统播放器前，借助隐藏 <video> 组件把 libfalcon 进程级静态音频设备
 // （VideoPlayer::_audioDeviceType / _blueMac）预设为当前蓝牙耳机或扬声器。
 export async function syncSystemPlayerAudioRoute(videoRef, opts) {

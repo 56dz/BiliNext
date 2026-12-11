@@ -1,7 +1,7 @@
 <template>
   <!-- page-live 只在「视频像素真的在 fb 上」时启用透明背景（见 base.less 注释）；
        未起播/起播失败/已播完时必须用不透明底色，否则会把上一屏的 fb 残留像素透出来。 -->
-  <div :class="holeVisible && !upd.visible && !ann.visible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible && !ann.visible ? (mode === 'play' ? L.playRoot : L.page) : s2(mode === 'play' ? L.playRoot : L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
+  <div :class="holeVisible && !upd.visible && !ann.visible && !ticket.visible && !sponsorVisible ? 'page page-live' : 'page'" :style="holeVisible && !upd.visible && !ann.visible && !ticket.visible && !sponsorVisible ? (mode === 'play' ? L.playRoot : L.page) : s2(mode === 'play' ? L.playRoot : L.page, mode === 'play' ? themeStyles.playPanel : themeStyles.page)">
     <!-- 零尺寸隐藏桥接组件：不设 src、不调 play()，仅在拉起系统播放器前调用 setAudioDeviceType()
          预设 libfalcon 进程级静态音频路由（VideoPlayer::_audioDeviceType / _blueMac）。 -->
     <video ref="sysAudioBridge" class="sys-audio-bridge"></video>
@@ -152,6 +152,90 @@
           <text class="upd-tip">{{ ann.fromList ? '返回列表可继续查看其它历史公告' : '点击「不再提示」后不再展示本条公告，出现新公告时将再次提醒' }}</text>
         </div>
       </template>
+      </div>
+    </div>
+    <!-- 工单反馈弹窗（整页替换填表卡片，对齐 BiliNext-Report README 模板） -->
+    <div v-else-if="ticket.visible" class="upd" :style="themeStyles.page">
+      <div class="tk-card" :style="themeStyles.card">
+        <div class="tk-head">
+          <text class="tk-title" :style="themeStyles.text">工单反馈</text>
+          <text class="tk-hint" :style="themeStyles.textDim">提示：发送工单时会附带近30分钟的日志</text>
+        </div>
+        <scroller class="tk-scroll">
+          <div class="tk-meta-row">
+            <div class="tk-chip" :style="themeStyles.pill" @click="onTicketCycleModel">
+              <text class="tk-chip-k" :style="themeStyles.textDim">设备型号</text>
+              <text class="tk-chip-v" :style="themeStyles.accentText">{{ ticket.deviceModel }} · 切换</text>
+            </div>
+            <div class="tk-chip" :style="themeStyles.pill">
+              <text class="tk-chip-k" :style="themeStyles.textDim">版本</text>
+              <text class="tk-chip-v" :style="themeStyles.text">v{{ appVersion }}</text>
+            </div>
+            <div class="tk-freq-wrap" :style="themeStyles.pill">
+              <text class="tk-chip-k" :style="themeStyles.textDim">复现频率</text>
+              <div
+                v-for="fr in ticketFreqOptions"
+                :key="'tfr' + fr.id"
+                class="tk-freq-btn"
+                :style="ticket.frequency === fr.id ? themeStyles.accentBox : {}"
+                @click="onTicketFreq(fr.id)"
+              >
+                <text class="tk-freq-t" :style="ticket.frequency === fr.id ? s2(themeStyles.accentText, { fontWeight: '600' }) : themeStyles.textDim">{{ fr.label }}</text>
+              </div>
+            </div>
+          </div>
+          <div class="tk-field" :style="themeStyles.pill" @click="onTicketFieldInput('description')">
+            <text class="tk-field-label" :style="themeStyles.text">问题描述 *</text>
+            <text class="tk-field-val" :style="ticket.description ? themeStyles.text : themeStyles.textDim">{{ ticketFieldPreview(ticket.description, '点击填写问题描述（如：黑屏、音画不同步、闪退等）') }}</text>
+          </div>
+          <div class="tk-field" :style="themeStyles.pill" @click="onTicketFieldInput('steps')">
+            <text class="tk-field-label" :style="themeStyles.text">复现步骤</text>
+            <text class="tk-field-val" :style="ticket.steps ? themeStyles.text : themeStyles.textDim">{{ ticketFieldPreview(ticket.steps, '选填（1. 打开… 2. 点击… 3. 出现…）') }}</text>
+          </div>
+          <div class="tk-half-row">
+            <div class="tk-half-field" :style="themeStyles.pill" @click="onTicketFieldInput('expected')">
+              <text class="tk-half-label" :style="themeStyles.text">预期结果</text>
+              <text class="tk-field-val" :style="ticket.expected ? themeStyles.text : themeStyles.textDim">{{ ticketFieldPreview(ticket.expected, '选填') }}</text>
+            </div>
+            <div class="tk-half-field" :style="themeStyles.pill" @click="onTicketFieldInput('actual')">
+              <text class="tk-half-label" :style="themeStyles.text">实际结果</text>
+              <text class="tk-field-val" :style="ticket.actual ? themeStyles.text : themeStyles.textDim">{{ ticketFieldPreview(ticket.actual, '选填') }}</text>
+            </div>
+          </div>
+          <div class="tk-field" :style="themeStyles.pill" @click="onTicketFieldInput('connectedDevice')">
+            <text class="tk-field-label" :style="themeStyles.text">连接设备</text>
+            <text class="tk-field-val" :style="ticket.connectedDevice ? themeStyles.text : themeStyles.textDim">{{ ticketFieldPreview(ticket.connectedDevice, '选填（如：蓝牙耳机/音箱，未连接可留空）') }}</text>
+          </div>
+        </scroller>
+        <div class="tk-foot">
+          <text class="tk-status" :style="ticket.statusIsErr ? themeStyles.accentText : themeStyles.textDim">{{ ticket.status || '点击各栏填写工单（带 * 为必填），底部可提交' }}</text>
+          <div class="tk-foot-btns">
+            <div class="tk-btn" :style="themeStyles.pill" @click="onTicketCancel">
+              <text class="tk-btn-t" :style="themeStyles.text">{{ ticket.sending ? '请稍候…' : '取消' }}</text>
+            </div>
+            <div class="tk-btn tk-btn-main" :style="themeStyles.accentBg" @click="onTicketSend">
+              <text class="tk-btn-t-main">{{ ticket.sending ? '发送中…' : '发送' }}</text>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- 赞助开发者二维码弹窗（整页替换，避免 position:absolute / z-index） -->
+    <div v-else-if="sponsorVisible" class="upd" :style="themeStyles.page">
+      <div class="sp-card" :style="themeStyles.card">
+        <div class="sp-qr-box" :style="spQrBoxStyle">
+          <image :src="spQrSrc" :width="spQrPx" :height="spQrPx" :style="spQrImgStyle"></image>
+        </div>
+        <div class="sp-info">
+          <div class="sp-info-top">
+            <text class="sp-title" :style="themeStyles.text">赞助开发者</text>
+            <text class="sp-sub" :style="themeStyles.accentText">赞赏页能留言提需求</text>
+            <text class="sp-desc" :style="themeStyles.textDim">打开微信扫一扫赞赏，感谢你的支持与鼓励</text>
+          </div>
+          <div class="sp-close-btn" :style="themeStyles.accentBg" @click="onCloseSponsor">
+            <text class="upd-btn-t-main">关闭</text>
+          </div>
+        </div>
       </div>
     </div>
     <!-- 正常视图整体包一层：让「整页替换」只改这一处 v-else，
@@ -336,6 +420,9 @@
           <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
             <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
           </div>
+          <div class="nx-feedback-btn" :style="themeStyles.card" @click="onOpenTicket">
+            <text class="nx-feedback-t" :style="themeStyles.text">工单反馈</text>
+          </div>
           <div class="nx-seg-wrap" :style="themeStyles.card">
             <div
               v-for="st in searchTypes"
@@ -423,6 +510,9 @@
           </div>
           <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
             <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
+          </div>
+          <div class="nx-feedback-btn" :style="themeStyles.card" @click="onOpenTicket">
+            <text class="nx-feedback-t" :style="themeStyles.text">工单反馈</text>
           </div>
           <div class="nx-seg-wrap" :style="themeStyles.card">
             <div
@@ -676,6 +766,10 @@
       <!-- 设置页：左栏分类 + 右栏磨砂设置卡 -->
       <div v-else-if="tab === 'setting'" class="nx-set-wrap" :style="L.contentNext">
         <div class="nx-set-cats">
+          <div class="nx-set-cat" :style="settingsCat === 'app' ? themeStyles.accentBox : themeStyles.card" @click="setSettingsCat('app')">
+            <text class="nx-set-cat-t" :style="settingsCat === 'app' ? themeStyles.accentText : themeStyles.text">关于与更新</text>
+            <text class="nx-set-cat-d" :style="themeStyles.textDim">v{{ appVersion }} · BiliNext</text>
+          </div>
           <div class="nx-set-cat" :style="settingsCat === 'theme' ? themeStyles.accentBox : themeStyles.card" @click="setSettingsCat('theme')">
             <text class="nx-set-cat-t" :style="settingsCat === 'theme' ? themeStyles.accentText : themeStyles.text">外观与主题</text>
             <text class="nx-set-cat-d" :style="themeStyles.textDim">{{ themeObj.themeName }} · {{ themeObj.frostLabel }}</text>
@@ -688,15 +782,54 @@
             <text class="nx-set-cat-t" :style="settingsCat === 'danmaku' ? themeStyles.accentText : themeStyles.text">弹幕与字幕</text>
             <text class="nx-set-cat-d" :style="themeStyles.textDim">{{ dmSettingText }} · {{ cc.on ? '字幕开' : '字幕关' }}</text>
           </div>
-          <div class="nx-set-cat" :style="settingsCat === 'app' ? themeStyles.accentBox : themeStyles.card" @click="setSettingsCat('app')">
-            <text class="nx-set-cat-t" :style="settingsCat === 'app' ? themeStyles.accentText : themeStyles.text">关于与更新</text>
-            <text class="nx-set-cat-d" :style="themeStyles.textDim">v{{ appVersion }} · BiliNext</text>
-          </div>
         </div>
 
         <scroller class="nx-set-body">
+          <!-- 关于与更新 -->
+          <template v-if="settingsCat === 'app'">
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenSponsor">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">赞助开发者，赞赏页能留言提需求</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">点击弹窗展示微信赞赏二维码 · 感谢支持</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">查看 ›</text>
+            </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onCheckUpdateTap">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">BiliNext · v{{ appVersion }}</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">RK3562 aarch64 · Falcon QuickJS · MPP 硬解</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">检查更新 ›</text>
+            </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenAnnList">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">公告列表</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">查看全部系统公告与普通公告</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">查看 ›</text>
+            </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenDiag">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">播放自检与日志</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">检测原生播放器模块、画质取流与设备日志</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">进入 ›</text>
+            </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onRefreshProfile">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">账号登录态</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">{{ profile ? ('已登录 ' + profile.uname) : '当前为匿名态' }}</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">{{ profileStatus || '刷新' }} ›</text>
+            </div>
+            <div class="nx-set-card" :style="themeStyles.card">
+              <text class="nx-set-title" :style="themeStyles.text">关于 BiliNext</text>
+              <text class="nx-set-sub" :style="themeStyles.textDim">基于 PenBili 架构演进 · 作者 56dz · GPL-3.0 · 第三方客户端与哔哩哔哩无隶属关系</text>
+            </div>
+          </template>
+
           <!-- 外观与主题 -->
-          <template v-if="settingsCat === 'theme'">
+          <template v-else-if="settingsCat === 'theme'">
             <div class="nx-set-card" :style="themeStyles.card">
               <text class="nx-set-title" :style="themeStyles.text">主题颜色</text>
               <text class="nx-set-sub" :style="themeStyles.textDim">实时联动导航高亮、私信气泡、进度条与设置选中态</text>
@@ -802,42 +935,6 @@
                 <text class="nx-set-sub" :style="themeStyles.textDim">多语种轨道自动切换</text>
               </div>
               <text class="mine-value" :style="themeStyles.accentText">{{ ccLanText }} ›</text>
-            </div>
-          </template>
-
-          <!-- 关于与更新 -->
-          <template v-else>
-            <div class="nx-set-card-row" :style="themeStyles.card" @click="onCheckUpdateTap">
-              <div>
-                <text class="nx-set-title" :style="themeStyles.text">BiliNext · v{{ appVersion }}</text>
-                <text class="nx-set-sub" :style="themeStyles.textDim">RK3562 aarch64 · Falcon QuickJS · MPP 硬解</text>
-              </div>
-              <text class="mine-value" :style="themeStyles.accentText">检查更新 ›</text>
-            </div>
-            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenAnnList">
-              <div>
-                <text class="nx-set-title" :style="themeStyles.text">公告列表</text>
-                <text class="nx-set-sub" :style="themeStyles.textDim">查看全部系统公告与普通公告</text>
-              </div>
-              <text class="mine-value" :style="themeStyles.accentText">查看 ›</text>
-            </div>
-            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenDiag">
-              <div>
-                <text class="nx-set-title" :style="themeStyles.text">播放自检与日志</text>
-                <text class="nx-set-sub" :style="themeStyles.textDim">检测原生播放器模块、画质取流与设备日志</text>
-              </div>
-              <text class="mine-value" :style="themeStyles.accentText">进入 ›</text>
-            </div>
-            <div class="nx-set-card-row" :style="themeStyles.card" @click="onRefreshProfile">
-              <div>
-                <text class="nx-set-title" :style="themeStyles.text">账号登录态</text>
-                <text class="nx-set-sub" :style="themeStyles.textDim">{{ profile ? ('已登录 ' + profile.uname) : '当前为匿名态' }}</text>
-              </div>
-              <text class="mine-value" :style="themeStyles.accentText">{{ profileStatus || '刷新' }} ›</text>
-            </div>
-            <div class="nx-set-card" :style="themeStyles.card">
-              <text class="nx-set-title" :style="themeStyles.text">关于 BiliNext</text>
-              <text class="nx-set-sub" :style="themeStyles.textDim">基于 PenBili 架构演进 · 作者 56dz · GPL-3.0 · 第三方客户端与哔哩哔哩无隶属关系</text>
             </div>
           </template>
         </scroller>
@@ -1585,11 +1682,19 @@ import icTabSet from '../../assets/icons/tab_set_light.png';
 import icTabSetOn from '../../assets/icons/tab_set_light_on.png';
 import icTabSetDark from '../../assets/icons/tab_set_dark.png';
 import icTabSetDarkOn from '../../assets/icons/tab_set_dark_on.png';
+import sponsorQrPng from '../../assets/sponsor_qr.png';
 import { fetchArticle } from '../../services/bili/article.js';
 /* 头像归一：设备上 i0/i1/i2.hdslb.com 解析不了，必须换 archive.biliimg.com */
 import { normalizeImageUrl } from '../../services/imgurl.js';
 import { createClient, cookieFromSession, DEFAULT_UA, REFERER } from '../../services/bili/client.js';
-import { KEYS, getJson, setJson, loadSession, logWarn } from '../../services/storage.js';
+import { KEYS, getJson, setJson, loadSession, logWarn, getRecentLogs } from '../../services/storage.js';
+import {
+  submitFeedback,
+  FEEDBACK_LOG_WINDOW_MS,
+  DEVICE_MODEL_OPTIONS,
+  FREQUENCY_OPTIONS,
+  mapProfileToDeviceLabel
+} from '../../services/feedback.js';
 import { loadHistory, saveHistory, pushHistory, formatHistoryTime } from '../../services/history.js';
 import { loadSearchHistory, saveSearchHistory, pushSearchHistory, removeSearchHistory } from '../../services/search_history.js';
 import {
@@ -2188,6 +2293,25 @@ export default {
         index: 0,
         items: []
       },
+      /* 工单反馈弹窗状态（GitCode Issue：dz56dz/BiliNext-Report 填表） */
+      ticketFreqOptions: FREQUENCY_OPTIONS,
+      ticket: {
+        visible: false,
+        deviceModel: 'X6 Pro',
+        modelPicked: false,
+        boardModel: '',
+        osBuild: '',
+        connectedDevice: '',
+        description: '',
+        steps: '',
+        expected: '',
+        actual: '',
+        frequency: 'always',
+        sending: false,
+        status: '',
+        statusIsErr: false
+      },
+      sponsorVisible: false,
       /* 作者主页状态（mode === 'space'） */
       spaceOrders: SPACE_ORDERS,
       mySpaceOrders: MY_SPACE_ORDERS,
@@ -2220,7 +2344,7 @@ export default {
       colorMode: 'dark',
       themePresets: THEME_PRESETS,
       frostList: FROST_ORDER.map((k) => FROST_PRESETS[k]),
-      settingsCat: 'theme',
+      settingsCat: 'app',
       /* BiliNext 私信状态 */
       msgSessions: [],
       activeMsgKey: '',
@@ -2241,6 +2365,21 @@ export default {
     // 关于区的小二维码（模块加载时已编码好，这里只做取值，避免每次重算 RS 编码）
     aboutQrRows() {
       return ABOUT_QR_ROWS;
+    },
+    spQrSrc() {
+      return sponsorQrPng;
+    },
+    spQrPx() {
+      const h = (this.L && this.L.num && this.L.num.height) || 266;
+      return Math.max(132, Math.round(h * 0.68));
+    },
+    spQrBoxStyle() {
+      const s = (this.spQrPx + 12) + 'px';
+      return { width: s, height: s };
+    },
+    spQrImgStyle() {
+      const s = this.spQrPx + 'px';
+      return { width: s, height: s };
     },
     currentItems() {
       return this.tab === 'hot' ? this.hotItems : this.rcmdItems;
@@ -9194,6 +9333,210 @@ export default {
 
     onAnnClose() {
       this.ann = Object.assign({}, this.ann, { visible: false });
+    },
+
+    /* ---------- 工单反馈（GitCode Issue：dz56dz/BiliNext-Report 填表） ---------- */
+    ticketFieldPreview(val, placeholder) {
+      const s = typeof val === 'string' ? val.replace(/\r?\n/g, ' ').trim() : '';
+      return s || placeholder;
+    },
+
+    async onOpenTicket() {
+      const env = readFalconEnv();
+      const pf = buildProfile({ env: env });
+      const detectedModel = mapProfileToDeviceLabel(pf && pf.name, env && env.model);
+      const cur = this.ticket || {};
+      const keepUserModel = cur.modelPicked && DEVICE_MODEL_OPTIONS.indexOf(cur.deviceModel) >= 0;
+      this.ticket = {
+        visible: true,
+        deviceModel: keepUserModel ? cur.deviceModel : detectedModel,
+        modelPicked: !!keepUserModel,
+        boardModel: cur.boardModel || '',
+        osBuild: cur.osBuild || '',
+        connectedDevice: cur.connectedDevice || '',
+        description: cur.description || '',
+        steps: cur.steps || '',
+        expected: cur.expected || '',
+        actual: cur.actual || '',
+        frequency: cur.frequency === 'occasional' ? 'occasional' : 'always',
+        sending: false,
+        status: '',
+        statusIsErr: false
+      };
+      logWarn('[bili] ticket open model=' + detectedModel);
+      try {
+        const hw = await player.getHardwareInfo();
+        if (hw && (hw.hardwareModel || hw.boardModel || hw.osBuild) && this.ticket) {
+          const nativeModel = mapProfileToDeviceLabel(pf && pf.name, env && env.model, hw);
+          const patch = {
+            boardModel: hw.boardModel || this.ticket.boardModel,
+            osBuild: hw.osBuild || this.ticket.osBuild
+          };
+          if (!this.ticket.modelPicked && nativeModel) {
+            patch.deviceModel = nativeModel;
+          }
+          this.ticket = Object.assign({}, this.ticket, patch);
+          logWarn('[bili] ticket hw=' + (hw.hardwareModel || nativeModel) + ' board=' + (hw.boardModel || ''));
+        }
+      } catch (e) { /* 忽略原生硬件探测异常 */ }
+      if (!this.ticket.connectedDevice) {
+        try {
+          const mac = await player.getConnectedBluetoothMac();
+          if (mac && this.ticket && this.ticket.visible && !this.ticket.connectedDevice) {
+            this.ticket = Object.assign({}, this.ticket, { connectedDevice: '蓝牙音频设备（已连接）' });
+          }
+        } catch (e) { /* 忽略蓝牙探测异常 */ }
+      }
+    },
+
+    onTicketCancel() {
+      if (this.ticket && this.ticket.sending) return;
+      this.ticket = Object.assign({}, this.ticket, {
+        visible: false,
+        status: '',
+        statusIsErr: false
+      });
+    },
+
+    onTicketCycleModel() {
+      if (this.ticket && this.ticket.sending) return;
+      const idx = DEVICE_MODEL_OPTIONS.indexOf(this.ticket.deviceModel);
+      const next = DEVICE_MODEL_OPTIONS[(idx + 1) % DEVICE_MODEL_OPTIONS.length];
+      this.ticket = Object.assign({}, this.ticket, { deviceModel: next, modelPicked: true });
+    },
+
+    onTicketFreq(freqId) {
+      if (this.ticket && this.ticket.sending) return;
+      this.ticket = Object.assign({}, this.ticket, {
+        frequency: freqId === 'occasional' ? 'occasional' : 'always'
+      });
+    },
+
+    async onTicketFieldInput(field) {
+      if (!this.ticket || this.ticket.sending) return;
+      const metaMap = {
+        description: { placeholder: '请简述遇到的问题（如：黑屏、音画不同步等）', maxlength: 500 },
+        steps: { placeholder: '1. 打开… 2. 点击… 3. 出现…', maxlength: 500 },
+        expected: { placeholder: '请填写预期正常表现', maxlength: 300 },
+        actual: { placeholder: '请填写实际异常表现', maxlength: 300 },
+        connectedDevice: { placeholder: '如蓝牙耳机/音箱型号，无则留空', maxlength: 100 }
+      };
+      const cfg = metaMap[field];
+      if (!cfg) return;
+      const myGen = this.gen;
+      this.imBusy = true;
+      try {
+        const r = await input.open({
+          value: String(this.ticket[field] || ''),
+          placeholder: cfg.placeholder,
+          maxlength: cfg.maxlength
+        });
+        if (this.gen !== myGen) return;
+        if (r && r.error) {
+          this.ticket = Object.assign({}, this.ticket, {
+            status: '输入法不可用（' + r.error + '）',
+            statusIsErr: true
+          });
+          logWarn('[bili] ticket input fail: ' + r.error);
+          return;
+        }
+        if (r && r.confirmed) {
+          const patch = { status: '', statusIsErr: false };
+          patch[field] = (r.text || '').trim();
+          this.ticket = Object.assign({}, this.ticket, patch);
+        }
+      } finally {
+        this.imBusy = false;
+      }
+    },
+
+    async onTicketSend() {
+      if (!this.ticket || this.ticket.sending) return;
+      const desc = String(this.ticket.description || '').trim();
+      if (!desc) {
+        this.ticket = Object.assign({}, this.ticket, {
+          status: '请先点击「问题描述 *」填写内容',
+          statusIsErr: true
+        });
+        return;
+      }
+      this.ticket = Object.assign({}, this.ticket, {
+        sending: true,
+        status: '正在收集近30分钟日志并发送工单…',
+        statusIsErr: false
+      });
+      try {
+        const jsLogs = getRecentLogs(FEEDBACK_LOG_WINDOW_MS);
+        let nativeLogText = '';
+        try {
+          const tail = await player.logTail(8192);
+          if (tail && tail.ok && typeof tail.text === 'string') {
+            nativeLogText = tail.text;
+          }
+        } catch (e) {
+          nativeLogText = '';
+        }
+        const env = readFalconEnv();
+        const pf = buildProfile({ env: env });
+        const meta = {
+          appVersion: APP_VERSION,
+          model: env && env.model ? env.model : '',
+          profile: pf && pf.name ? pf.name : '',
+          playerImpl: player.getPlayerImpl(),
+          screen: pf && pf.cfg ? pf.cfg.width + 'x' + pf.cfg.height : '',
+          boardModel: this.ticket.boardModel || '',
+          osBuild: this.ticket.osBuild || ''
+        };
+        const res = await submitFeedback({
+          form: {
+            deviceModel: this.ticket.deviceModel,
+            appVersion: APP_VERSION,
+            connectedDevice: this.ticket.connectedDevice,
+            description: desc,
+            steps: this.ticket.steps,
+            expected: this.ticket.expected,
+            actual: this.ticket.actual,
+            frequency: this.ticket.frequency
+          },
+          jsLogs: jsLogs,
+          nativeLogText: nativeLogText,
+          meta: meta
+        });
+        const issueTip = res && res.number ? '（#' + res.number + '）' : '';
+        this.ticket = Object.assign({}, this.ticket, {
+          visible: true,
+          connectedDevice: '',
+          description: '',
+          steps: '',
+          expected: '',
+          actual: '',
+          frequency: 'always',
+          sending: false,
+          status: '发送成功' + issueTip + '，感谢反馈！',
+          statusIsErr: false
+        });
+        this.statusText = '工单反馈已发送' + issueTip;
+        setTimeout(() => {
+          if (this.ticket && this.ticket.visible && !this.ticket.sending && !this.ticket.description) {
+            this.ticket = Object.assign({}, this.ticket, { visible: false, status: '', statusIsErr: false });
+          }
+        }, 1200);
+      } catch (e) {
+        const msg = (e && e.message) || String(e || '发送失败');
+        this.ticket = Object.assign({}, this.ticket, {
+          sending: false,
+          status: msg,
+          statusIsErr: true
+        });
+      }
+    },
+
+    onOpenSponsor() {
+      this.sponsorVisible = true;
+    },
+
+    onCloseSponsor() {
+      this.sponsorVisible = false;
     },
 
     // 「暂不更新」/「关闭」：只关窗，不写任何持久状态（下次进软件还会提醒）
