@@ -7809,6 +7809,12 @@ async function main() {
     assert.strictEqual(x7pRect.logical.width, 498);
     assert.strictEqual(x7pRect.logical.height, 280);
 
+    const x7pPro = dp.buildProfile({ env: { width: 936, height: 280, model: 'YDPX7 Pro' } });
+    assert.strictEqual(x7pPro.name, 'x7p', 'YDPX7 Pro 须命中 x7p');
+    assert.strictEqual(x7pPro.planeId, -1);
+    assert.strictEqual(x7pPro.panelXOffset, 0);
+    assert.strictEqual(x7pPro.swScale, 2);
+
     const x7 = dp.buildProfile({ env: { width: 960, height: 266, model: 'YDPX7-1' } });
     assert.strictEqual(x7.name, 'x7');
     assert.strictEqual(x7.logical.width, 960);
@@ -7816,6 +7822,13 @@ async function main() {
     assert.strictEqual(x7.planeId, -1, 'X7 不应沿用 X6 Pro 硬编码 planeId=76');
     assert.strictEqual(x7.panelXOffset, 107, 'X7 panelXOffset 须为 107');
     assert.strictEqual(x7.swScale, 2);
+    for (const m of ['YDPX7', 'YDPY01', 'Y01', 'Orange-3562']) {
+      const xm = dp.buildProfile({ env: { width: 960, height: 266, model: m } });
+      assert.strictEqual(xm.name, 'x7', m + ' 须识别为 x7');
+      assert.strictEqual(xm.planeId, -1, m + ' planeId 须为 -1');
+      assert.strictEqual(xm.panelXOffset, 107, m + ' panelXOffset 须为 107');
+      assert.strictEqual(xm.swScale, 2, m + ' swScale 须为 2');
+    }
     const x7Rect = dp.playVideoRectsFor(16, 9, x7, true);
     assert.strictEqual(x7Rect.logical.x, 213);
     assert.strictEqual(x7Rect.logical.width, 473);

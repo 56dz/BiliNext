@@ -188,7 +188,7 @@ export function buildProfile(input) {
   const envLandscape = envW >= 600 && envH > 0 && envW / envH >= 2.2;
   const envUsable = envLandscape;
   const modelText = String((env && env.model) || '');
-  const modelX7Plain = /YDPX7-1|Orange/i.test(modelText);
+  const modelX7Plain = /YDPX7(?!\s*Pro|P)|YDPY01|Y01|Orange/i.test(modelText);
   const modelP5 = /YDPP5|Almond/i.test(modelText);
   const modelX6 = /YDPX6/i.test(modelText);
   const modelX7 = /YDPY02|Y02/i.test(modelText) || (!modelX7Plain && /x7/i.test(modelText));

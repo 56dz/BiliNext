@@ -475,10 +475,16 @@ export default {
         const pvs = info && info.swScale !== undefined ? info.swScale : p.swScale;
         /* 这一行必须**塞得进 352px 面板**：长字段（rect / canvas）留给「日志」页，
          * 这里只留判断机型/平面是否正确的关键量。真机上文字被裁掉等于没有信息。 */
+        const env = readFalconEnv() || {};
+        const modelTxt = env.model ? String(env.model) : '?';
+        const modTxt = (info && info.ok)
+          ? 'player2'
+          : (info && info.code === 'PLAYER_UNSUPPORTED' ? 'player(v1)' : 'missing');
         const g = (p.layout && p.layout.grid) || {};
         const cfgTxt = p.cfg.width + 'x' + p.cfg.height;
         this.deviceText =
-          p.name + ' ' + cfgTxt +
+          p.name + '(' + modelTxt + ') ' + cfgTxt +
+          ' mod=' + modTxt +
           ' ' + (g.cols || '?') + 'x' + (g.card || '?') +
           ' off' + p.panelXOffset + ' row' + (p.rowOffset || 0) +
           ' | plane=' + (pid < 0 ? 'auto' : pid) + ' vs' + pvs +

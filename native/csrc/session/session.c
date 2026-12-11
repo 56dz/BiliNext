@@ -462,6 +462,9 @@ typedef struct {
      * 因为它开头会 free(g_w.req) —— 那正是我们要复用的请求对象。
      */
     int want_plane_retry;
+    /* direct_http (souphttpsrc ! qtdemux) 运行期失败时，本会话禁用直连并回退 ffmpeg */
+    int no_direct_http;
+    int want_direct_fallback;
 
     /* seek debounce */
     long long seek_target;
@@ -855,8 +858,11 @@ static void phys_to_wl_rect(int px, int py, int pw, int ph, int *wx, int *wy, in
     int h = pw;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
-    if (w < 2) w = 2;
-    if (h < 2) h = 2;
+    /* waylandsink 内部按片源宽高比居中缩放后调用 wp_viewport_set_destination；
+     * 若目标框过小（如 1x1、2x2），短边整除归零会触发 Weston 的
+     * wp_viewport::bad_value Protocol error，直接打死共享的宿主 wl_display。 */
+    if (w < 32) w = 32;
+    if (h < 32) h = 32;
     *wx = x;
     *wy = y;
     *ww = w;
@@ -3616,7 +3622,7 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
         pb2_logf("live: flvdemux missing on this firmware -> falling back to ffmpeg pb2_src_open");
     }
 
-    if (!g_w.is_live && is_http(req->input) && (!req->input2 || !req->input2[0])) {
+    if (!g_w.no_direct_http && !g_w.is_live && is_http(req->input) && (!req->input2 || !req->input2[0])) {
         void *(*fac_find)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "gst_element_factory_find");
         int can_direct = 1;
         if (fac_find) {
@@ -3926,34 +3932,6 @@ static int peek_bus_error(char *out, size_t cap) {
     return 1;
 }
 
-/*
- * OPEN 失败的统一出口：能兜底就兜底，不能就报错。
- *
- * 兜底条件 = 本次用了**显式 plane-id** 且还没兜过。做法是把意图记在
- * g_w.want_plane_retry 上交给 process_cmd —— 不能在 do_open 里递归调用
- * 自己：它开头会 pb2_open_req_free(g_w.req)，而 g_w.req 正是这里要复用的
- * 请求对象，递归第一句就 use-after-free。
- */
-static int open_fail_or_retry(const char *why) {
-    if (!g_w.plane_fallback_done && g_w.kms_plane_id > 0) {
-        g_w.plane_fallback_done = 1;
-        g_w.want_plane_retry = 1;
-        pb2_logf("OPEN fail (%s) with plane-id=%d -> retry once with auto plane + videoscale",
-                 why, g_w.kms_plane_id);
-        /* 回 OPENING：JS 侧看到的是「还在起播」，不会弹错 */
-        pb2_stats_patch_error(&g_w.stats, PB2_E_NONE, "");
-        pb2_stats_patch_state(&g_w.stats, PB2_STATE_OPENING);
-        teardown_pipeline();
-        g_w.frame_epoch_ms = 0;
-        return 1; /* 已安排重试 */
-    }
-    pb2_stats_patch_error(&g_w.stats, PB2_E_OPEN_FAILED, why);
-    pb2_stats_patch_state(&g_w.stats, PB2_STATE_ERROR);
-    teardown_pipeline();
-    g_w.frame_epoch_ms = 0;
-    return 0;
-}
-
 /* 这条 bus 错误是不是「音频设备打不开」类？ */
 static int is_audio_bus_error(const char *msg) {
     char low[256];
@@ -3970,6 +3948,46 @@ static int is_audio_bus_error(const char *msg) {
         strstr(low, "pcm") || strstr(low, "could not open audio")) {
         return 1;
     }
+    return 0;
+}
+
+/*
+ * OPEN 失败的统一出口：能兜底就兜底，不能就报错。
+ *
+ * 兜底顺序：
+ *   1) direct_http (souphttpsrc ! qtdemux) 失败（且非纯音频错）-> 禁用直连并回退 ffmpeg；
+ *   2) 显式 plane-id 抢不到平面且还没兜过 -> 自动挑平面 + videoscale (swScale=2)。
+ * 做法是把意图记在 g_w.want_* 上交给 process_cmd —— 不能在 do_open 里递归调用
+ * 自己：它开头会 pb2_open_req_free(g_w.req)，而 g_w.req 正是这里要复用的
+ * 请求对象，递归第一句就 use-after-free。
+ */
+static int open_fail_or_retry(const char *why) {
+    if (g_w.direct_http && !g_w.no_direct_http && !is_audio_bus_error(why)) {
+        pb2_logf("direct_http: failed (%s) -> fallback to ffmpeg", why ? why : "unknown");
+        g_w.no_direct_http = 1;
+        g_w.want_direct_fallback = 1;
+        pb2_stats_patch_error(&g_w.stats, PB2_E_NONE, "");
+        pb2_stats_patch_state(&g_w.stats, PB2_STATE_OPENING);
+        teardown_pipeline();
+        g_w.frame_epoch_ms = 0;
+        return 1; /* 已安排切 ffmpeg 重试 */
+    }
+    if (!g_w.plane_fallback_done && g_w.kms_plane_id > 0) {
+        g_w.plane_fallback_done = 1;
+        g_w.want_plane_retry = 1;
+        pb2_logf("OPEN fail (%s) with plane-id=%d -> retry once with auto plane + videoscale",
+                 why, g_w.kms_plane_id);
+        /* 回 OPENING：JS 侧看到的是「还在起播」，不会弹错 */
+        pb2_stats_patch_error(&g_w.stats, PB2_E_NONE, "");
+        pb2_stats_patch_state(&g_w.stats, PB2_STATE_OPENING);
+        teardown_pipeline();
+        g_w.frame_epoch_ms = 0;
+        return 1; /* 已安排重试 */
+    }
+    pb2_stats_patch_error(&g_w.stats, PB2_E_OPEN_FAILED, why);
+    pb2_stats_patch_state(&g_w.stats, PB2_STATE_ERROR);
+    teardown_pipeline();
+    g_w.frame_epoch_ms = 0;
     return 0;
 }
 
@@ -4087,8 +4105,8 @@ static void do_open(pb2_open_req_t *req) {
     if (g_w.want_plane_retry) {
         g_w.want_plane_retry = 0;
         g_w.kms_plane_id = -1;
-        g_w.sw_scale = 1;
-        pb2_logf("OPEN retry: force planeId=auto + videoscale");
+        g_w.sw_scale = (req->swScale >= 1 && req->swScale <= 3) ? req->swScale : 2;
+        pb2_logf("OPEN retry: force planeId=auto + videoscale (swScale=%d)", g_w.sw_scale);
     }
     pb2_logf("OPEN device profile: panelXOffset=%d planeId=%s swScale=%d bufScale=%d%%",
              g_w.panel_x_offset, g_w.kms_plane_id < 0 ? "auto" : "fixed", g_w.sw_scale,
@@ -4294,6 +4312,10 @@ static void do_open(pb2_open_req_t *req) {
          * 打开了 src（pb2_src_open 成功但 gst_parse_launch 失败），
          * 不拆会留下没人回收的 ffmpeg 进程和 FIFO。
          */
+        if (g_w.direct_http && !g_w.no_direct_http) {
+            open_fail_or_retry("open: build pipeline failed");
+            return;
+        }
         pb2_logf("OPEN failed: build_pipeline -> error");
         pb2_stats_patch_error(&g_w.stats, PB2_E_OPEN_FAILED, "open: build pipeline failed");
         pb2_stats_patch_state(&g_w.stats, PB2_STATE_ERROR);
@@ -5865,6 +5887,8 @@ static void process_cmd(pb2_cmd_t *c) {
             /* 新的播放请求：本会话一次性的兜底状态全部从零开始 */
             g_w.want_plane_retry = 0;
             g_w.want_audio_retry = 0;
+            g_w.no_direct_http = 0;
+            g_w.want_direct_fallback = 0;
             g_w.reopen_delay_ms = 0;
             g_w.audio_retry_stage = 0;
             g_w.audio_off = 0;
@@ -5873,22 +5897,28 @@ static void process_cmd(pb2_cmd_t *c) {
             /*
              * 兜底重建循环。do_open 判定需要重来时会置标志并**原地返回**
              * （它不能递归自己：开头就 free(g_w.req)，而 g_w.req 正是要复用
-             * 的对象，见 open_req_dup 的注释）。这里最多两轮：
-             *   ① 平面：显式 plane-id 抢不到 → auto + videoscale
-             *   ② 音频：alsasink 设备被占 → 先原样重试，再降级为无声
+             * 的对象，见 open_req_dup 的注释）。这里最多四轮：
+             *   ① direct_http：souphttpsrc ! qtdemux 失败 → 切 ffmpeg 链路
+             *   ② 平面：显式 plane-id 抢不到 → auto + videoscale (swScale=2)
+             *   ③ 音频：alsasink 设备被占 → 先原样重试，再降级为无声
              * 每轮都重新 clone 当前请求（上一轮的 r 已经被 do_open 回收）。
              */
-            for (guard = 0; guard < 3; guard++) {
+            for (guard = 0; guard < 4; guard++) {
                 pb2_open_req_t *dup;
                 int delay;
                 int audio_off;
+                int plane_retry;
+                int direct_fb;
 
-                if (!g_w.want_plane_retry && !g_w.want_audio_retry) break;
+                if (!g_w.want_plane_retry && !g_w.want_audio_retry && !g_w.want_direct_fallback) break;
 
                 delay = g_w.reopen_delay_ms;
                 audio_off = g_w.audio_off;
+                plane_retry = g_w.want_plane_retry;
+                direct_fb = g_w.want_direct_fallback;
                 g_w.want_plane_retry = 0;
                 g_w.want_audio_retry = 0;
+                g_w.want_direct_fallback = 0;
                 g_w.reopen_delay_ms = 0;
 
                 dup = open_req_dup(g_w.req);
@@ -5899,6 +5929,12 @@ static void process_cmd(pb2_cmd_t *c) {
                     pb2_stats_patch_state(&g_w.stats, PB2_STATE_ERROR);
                     break;
                 }
+                /* 平面兜底：切 auto plane 并强制使用竖帧 videoscale (swScale=2)，
+                 * 避免 swScale=0/1 在非 X6 Pro 机型上与实际 buffer 方向不匹配导致绿幕/黑屏 */
+                if (plane_retry) {
+                    dup->planeId = -1;
+                    if (dup->swScale < 1 || dup->swScale > 3) dup->swScale = 2;
+                }
                 /* 音频兜底第二轮：直接不带音频重建，保证画面先出来 */
                 if (audio_off) dup->audio = 0;
 
@@ -5907,7 +5943,8 @@ static void process_cmd(pb2_cmd_t *c) {
                              delay);
                     pb2_sleep_ms(delay);
                 }
-                pb2_logf("OPEN retry: rebuild (audio=%d)", dup->audio);
+                pb2_logf("OPEN retry: rebuild (audio=%d planeRetry=%d directFb=%d)",
+                         dup->audio, plane_retry, direct_fb);
                 do_open(dup); /* 内部会 free 掉上一轮的 g_w.req */
             }
             break;
@@ -6068,7 +6105,22 @@ static void process_cmd(pb2_cmd_t *c) {
 
             if (g_w.use_wayland && g_wl_api.overlay_set_render_rect) {
                 if (want_hide) {
-                    g_w.wl_x = 0; g_w.wl_y = 0; g_w.wl_w = 1; g_w.wl_h = 1;
+                    /*
+                     * 【waylandsink 禁止缩到 1x1】
+                     * gstwaylandsink 会对 (wl_x, wl_y, wl_w, wl_h) 做等比居中缩放
+                     * （gst_video_sink_center_rect），1x1 对 16:9 等非正方形片源会算出
+                     * res.h == 0 并传给 wp_viewport_set_destination(1, 0)，触发 Weston
+                     * 致命协议错误（wl_display_dispatch ret:-1, errno:Protocol error），
+                     * 打死宿主进程共享的 wl_display 导致整机卡死。
+                     *
+                     * 正确做法：保留当前合法的宽高（至少 32x32），只把子表面移到屏幕外
+                     * （wl_x=2000, wl_y=2000）。Weston 会直接裁剪屏外子表面，既不遮挡
+                     * 系统输入法，也不触发协议错误或管线重建。
+                     */
+                    g_w.wl_x = 2000;
+                    g_w.wl_y = 2000;
+                    if (g_w.wl_w < 32) g_w.wl_w = 32;
+                    if (g_w.wl_h < 32) g_w.wl_h = 32;
                     g_w.rect_hidden = 1;
                 } else {
                     phys_to_wl_rect(rx, ry, rw, rh,

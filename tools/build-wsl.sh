@@ -88,6 +88,11 @@ echo "==> 编译 libjsapi_httpjson.so"
   "$ROOT/native/csrc/httpjson.c" "$STUB/libquickjs.so" "$STUB/libcurl.so.4" \
   -lpthread -Wl,-soname,libjsapi_httpjson.so
 
+echo "==> 编译 libjsapi_livedm.so"
+"$ZIG" "${COMMON[@]}" -o "$LIBS/libjsapi_livedm.so" \
+  "$ROOT/native/csrc/livedm.c" "$STUB/libquickjs.so" "$STUB/libz.so.1" \
+  -lpthread -Wl,-soname,libjsapi_livedm.so
+
 if [ "$BUILD_P2" = "1" ]; then
   echo "==> 编译 libjsapi_player2.so（GStreamer/MPP/KMS）"
   P2SRC=(
@@ -132,18 +137,19 @@ fi
 
 # ---------------- 3. ELF 校验 ----------------
 echo "==> ELF 校验"
-for so in libjsapi_player.so libjsapi_httpjson.so libjsapi_player2.so; do
+for so in libjsapi_player.so libjsapi_httpjson.so libjsapi_livedm.so libjsapi_player2.so; do
   [ -f "$LIBS/$so" ] || continue
   "$PY" "$ROOT/tools/inspect_elf.py" "$LIBS/$so" --target "$TARGET" | tail -4
 done
 
 # ---------------- 4. 铺 SKU 目录 ----------------
 # 真机事实（docs/真机安装与排障.md §2）：PMS 会按架构/SKU **整个选取一个**
-# libs 子目录，只把那个目录里的 .so 装进设备。X6 Pro 吃根目录，X7 Pro 的
-# 固件吃过 libs/arm64-y02_1/。每个候选目录都铺满三份 .so，选哪个都不会
-# 出现「player2 模块未随包安装」→ import 失败 → 播放页黑屏。
-echo "==> 铺 SKU 目录（X7 Pro PMS 兼容性）"
-for d in arm64 arm64-y02_1; do
+# libs 子目录，只把那个目录里的 .so 装进设备。X6 Pro 吃根目录，X7 (Y01) 吃
+# libs/arm64-y01_1/ 或 libs/arm64-y01/，X7 Pro (Y02) 吃 libs/arm64-y02_1/ 或
+# libs/arm64-y02/。每个候选目录都铺满四份 .so，选哪个都不会出现
+# 「player2 模块未随包安装」→ import 失败 → 播放页黑屏。
+echo "==> 铺 SKU 目录（X7 / X7 Pro PMS 兼容性）"
+for d in arm64 arm64-y01_1 arm64-y01 arm64-y02_1 arm64-y02; do
   mkdir -p "$LIBS/$d"
   for so in "$LIBS"/*.so; do
     [ -f "$so" ] && cp -f "$so" "$LIBS/$d/$(basename "$so")"

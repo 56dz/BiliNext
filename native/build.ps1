@@ -126,13 +126,14 @@ if ($buildPlayer2) {
 }
 
 if ($Target -eq 'aarch64') {
-  foreach ($sub in @('arm64', 'arm64-y02_1')) {
+  foreach ($sub in @('arm64', 'arm64-y01_1', 'arm64-y01', 'arm64-y02_1', 'arm64-y02')) {
     $dstDir = Join-Path "$base\libs" $sub
-    if (Test-Path $dstDir) {
-      foreach ($so in @('libjsapi_player.so', 'libjsapi_httpjson.so', 'libjsapi_livedm.so', 'libjsapi_player2.so')) {
-        $srcSo = Join-Path "$base\libs" $so
-        if (Test-Path $srcSo) { Copy-Item -Force $srcSo (Join-Path $dstDir $so) }
-      }
+    if (-not (Test-Path $dstDir)) {
+      New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+    }
+    foreach ($so in @('libjsapi_player.so', 'libjsapi_httpjson.so', 'libjsapi_livedm.so', 'libjsapi_player2.so')) {
+      $srcSo = Join-Path "$base\libs" $so
+      if (Test-Path $srcSo) { Copy-Item -Force $srcSo (Join-Path $dstDir $so) }
     }
   }
 }

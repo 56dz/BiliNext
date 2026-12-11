@@ -737,7 +737,7 @@
             <div class="nx-set-card-row" :style="themeStyles.card" @click="onCyclePlayerMode">
               <div>
                 <text class="nx-set-title" :style="themeStyles.text">播放器内核</text>
-                <text class="nx-set-sub" :style="themeStyles.textDim">内置 MPP 硬解支持高画质、弹幕与字幕</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">首选内置播放器（支持防盗链头、弹幕与高画质）；系统播放器仅作兼容备选，部分视频或机型可能不可用</text>
               </div>
               <text class="mine-value" :style="themeStyles.accentText">{{ playerModeText() }} ›</text>
             </div>
@@ -820,6 +820,13 @@
                 <text class="nx-set-sub" :style="themeStyles.textDim">查看全部系统公告与普通公告</text>
               </div>
               <text class="mine-value" :style="themeStyles.accentText">查看 ›</text>
+            </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onOpenDiag">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">播放自检与日志</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">检测原生播放器模块、画质取流与设备日志</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">进入 ›</text>
             </div>
             <div class="nx-set-card-row" :style="themeStyles.card" @click="onRefreshProfile">
               <div>
@@ -7263,20 +7270,24 @@ export default {
         Date.now()
       ).items;
       saveHistory({ version: 1, items: this.history });
-      this.mode = this._playBackMode === 'space' ? 'space' : 'browse';
-      this.play = idlePlay();
       const route = await player.syncSystemPlayerAudioRoute(this.$refs && this.$refs.sysAudioBridge);
+      if (this.gen !== myGen) return;
       if (route && route.ok) {
         logWarn('[bili] system player audio route preset type=' + route.type + (route.mac ? ' mac=' + route.mac : ''));
       }
       const lr = player.launchSystemPlayer(sr.url, sr.title || item.title || '');
-      if (!lr.ok) {
+      if (!lr || lr.ok !== true) {
+        const reason = lr && lr.message ? lr.message : '';
         this.mode = 'play';
         this.play.state = 'error';
-        this.play.note = lr.message || '拉起系统播放器失败';
+        this.play.note = reason
+          ? ('未检测到系统视频播放器或拉起失败（' + reason + '），请切回内置播放器')
+          : '未检测到系统视频播放器或拉起失败，请切回内置播放器';
         logWarn('[bili] system player launch fail: ' + this.play.note);
         return;
       }
+      this.mode = this._playBackMode === 'space' ? 'space' : 'browse';
+      this.play = idlePlay();
       logWarn('[bili] system player launch ' + histBvid + ' qn=' + sr.qn);
     },
     // 图文态图标栏的评论开关
@@ -9367,6 +9378,17 @@ export default {
     /* ---------- 「我的」页手动检测更新 ---------- */
     onCheckUpdateTap() {
       this.checkUpdate('manual');
+    },
+    onOpenDiag() {
+      try {
+        if (typeof $falcon !== 'undefined' && $falcon && typeof $falcon.navTo === 'function') {
+          $falcon.navTo('diag');
+          return;
+        }
+        logWarn('[bili] open diag fail: $falcon.navTo unavailable');
+      } catch (e) {
+        logWarn('[bili] open diag fail: ' + ((e && e.message) || e));
+      }
     },
 
     /* probeUpdate：检查更新全链路自证（种子 {"enabled":true,"autotest":true,"probeUpdate":true}）。
