@@ -8006,6 +8006,30 @@ async function main() {
     assert.ok(fsx.existsSync(pathx.join(__dirname, '..', 'src', 'assets', 'sponsor_qr.png')));
   });
 
+  await test('device_profile: 硬件型号与设备树主板名识别（X7/X7 Pro/X6 Pro/P5）', async () => {
+    const dp = await import('../src/services/device_profile.js');
+    for (const m of ['X7', 'Rockchip RK3562 ORANGE LP4 V10 Board', 'YDPX7', 'YDPY01']) {
+      const pf = dp.buildProfile({ env: { width: 0, height: 0, model: m } });
+      assert.strictEqual(pf.name, 'x7', 'expected x7 for ' + m);
+      assert.strictEqual(pf.planeId, -1, 'expected planeId=-1 for ' + m);
+      assert.strictEqual(pf.swScale, 2, 'expected swScale=2 for ' + m);
+    }
+    for (const m of ['X7 Pro', 'YDPX7 Pro', 'YDPY02']) {
+      const pf = dp.buildProfile({ env: { width: 0, height: 0, model: m } });
+      assert.strictEqual(pf.name, 'x7p', 'expected x7p for ' + m);
+    }
+    for (const m of ['X6 Pro', 'Melon', 'YDPX6']) {
+      const pf = dp.buildProfile({ env: { width: 0, height: 0, model: m } });
+      assert.strictEqual(pf.name, 'x6p', 'expected x6p for ' + m);
+      assert.strictEqual(pf.planeId, 76, 'expected planeId=76 for ' + m);
+      assert.strictEqual(pf.swScale, 0, 'expected swScale=0 for ' + m);
+    }
+    for (const m of ['P5', 'Almond']) {
+      const pf = dp.buildProfile({ env: { width: 0, height: 0, model: m } });
+      assert.strictEqual(pf.name, 'p5', 'expected p5 for ' + m);
+    }
+  });
+
 }
 
 main().then(

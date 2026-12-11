@@ -23,6 +23,7 @@
 import { getString, setString, logWarn } from './storage.js';
 import { fitLogicalRect, logicalRectToPhysicalRect } from './screen.js';
 import { buildLayout } from './layout.js';
+import { getHardwareInfo } from './player.js';
 
 export const PROFILE_KEY = 'bili_device_profile';
 
@@ -188,10 +189,10 @@ export function buildProfile(input) {
   const envLandscape = envW >= 600 && envH > 0 && envW / envH >= 2.2;
   const envUsable = envLandscape;
   const modelText = String((env && env.model) || '');
-  const modelX7Plain = /YDPX7(?!\s*Pro|P)|YDPY01|Y01|Orange/i.test(modelText);
-  const modelP5 = /YDPP5|Almond/i.test(modelText);
-  const modelX6 = /YDPX6/i.test(modelText);
-  const modelX7 = /YDPY02|Y02/i.test(modelText) || (!modelX7Plain && /x7/i.test(modelText));
+  const modelX7Plain = /(?:YDP)?X7(?!\s*Pro|P)|YDPY01|Y01|Orange/i.test(modelText);
+  const modelP5 = /YDPP5|\bP5\b|Almond/i.test(modelText);
+  const modelX6 = /YDPX6|X6\s*Pro|\bX6\b|Melon/i.test(modelText);
+  const modelX7 = /YDPX7\s*Pro|YDPX7P|X7\s*Pro|YDPY02|RK3562_Y02|Y02/i.test(modelText) || (!modelX7Plain && /x7/i.test(modelText));
 
   const nameSel = String(o.name || ov.name || '').toLowerCase();
   const namedX7 = nameSel === 'x7p';
@@ -518,17 +519,28 @@ async function readOverride() {
 // 幂等预热：created() 里调一次，播放热路径再 await 也只是拿同一个 Promise。
 export function ensureProfile() {
   if (!loading) {
-    loading = readOverride()
-      .then((ov) => {
-        cached = buildProfile({ env: readFalconEnv(), override: ov });
-        logWarn('[device] ' + describeProfile(cached));
-        return cached;
-      })
-      .catch((e) => {
-        cached = buildProfile({});
-        logWarn('[device] profile 读取失败，回退 X6 Pro 默认: ' + (e && e.message));
-        return cached;
-      });
+    loading = (async () => {
+      const ov = await readOverride();
+      const env = readFalconEnv();
+      const envModel = env && typeof env.model === 'string' ? env.model.trim() : '';
+      let targetEnv = env;
+      if ((!envModel || /^haas\s*ui$/i.test(envModel)) && !(ov && ov.name)) {
+        try {
+          const hw = await getHardwareInfo();
+          const hwModel = hw && (hw.hardwareModel || hw.boardModel || hw.osBuild);
+          if (hwModel) {
+            targetEnv = Object.assign({}, env || { width: 0, height: 0, platform: '' }, { model: hwModel });
+          }
+        } catch (e) { /* 忽略原生硬件探测异常 */ }
+      }
+      cached = buildProfile({ env: targetEnv, override: ov });
+      logWarn('[device] ' + describeProfile(cached));
+      return cached;
+    })().catch((e) => {
+      cached = buildProfile({});
+      logWarn('[device] profile 读取失败，回退 X6 Pro 默认: ' + (e && e.message));
+      return cached;
+    });
   }
   return loading;
 }
