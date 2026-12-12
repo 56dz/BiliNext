@@ -341,6 +341,45 @@ export function createClient(opts) {
     };
   }
 
+  // 相关推荐视频列表（竖屏上下滑刷流使用；源自 bilibili-API-collect: /x/web-interface/archive/related）
+  async function fetchRelated(bvid) {
+    if (!bvid) return fail('param', { message: '缺少 bvid' });
+    const r = await request('/x/web-interface/archive/related', { bvid: bvid }, {});
+    if (!r.ok) return r;
+    const list = Array.isArray(r.data) ? r.data : [];
+    const items = [];
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      if (!d || !d.bvid) continue;
+      const dim = d.dimension || {};
+      const rot = Number(dim.rotate) || 0;
+      const rawW = Number(dim.width) || 0;
+      const rawH = Number(dim.height) || 0;
+      const w = rot ? rawH : rawW;
+      const h = rot ? rawW : rawH;
+      const owner = d.owner || {};
+      const stat = d.stat || {};
+      items.push({
+        kind: 'video',
+        bvid: String(d.bvid),
+        aid: Number(d.aid) || 0,
+        cid: Number(d.cid) || 0,
+        title: String(d.title || ''),
+        up: String(owner.name || ''),
+        upMid: Number(owner.mid) || 0,
+        upFace: String(owner.face || ''),
+        cover: String(d.pic || ''),
+        durationSec: Number(d.duration) || 0,
+        view: Number(stat.view) || 0,
+        pubdate: Number(d.pubdate) || 0,
+        desc: String(d.desc || ''),
+        width: w,
+        height: h
+      });
+    }
+    return { ok: true, items: items, ms: r.ms };
+  }
+
   // 取流：signedQuery 必须是 buildSignedQuery 的产物（字符串原样拼接）
   async function fetchPlayurl(signedQuery) {
     return request('/x/player/wbi/playurl', signedQuery, {});
@@ -383,6 +422,7 @@ export function createClient(opts) {
     fetchWbiKeys: fetchWbiKeys,
     fetchFinger: fetchFinger,
     fetchView: fetchView,
+    fetchRelated: fetchRelated,
     fetchPlayurl: fetchPlayurl,
     getRawJson: getRawJson
   };

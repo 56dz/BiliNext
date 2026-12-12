@@ -105,7 +105,8 @@ export const DEFAULT_VIDEO_SETTINGS = {
   version: VIDEO_SETTINGS_VERSION,
   playerMode: 'builtin',
   videoQuality: '720p60',
-  liveQuality: '720p60'
+  liveQuality: '720p60',
+  autoRotatePortrait: false
 };
 
 /* v1 → v2 迁移：老记录是 videoQuality('auto'|'1080p'|'720p'|'480p'|'360p')
@@ -148,7 +149,8 @@ function migrateLegacy(raw) {
   return {
     playerMode: raw.playerMode,
     videoQuality: v || DEFAULT_VIDEO_SETTINGS.videoQuality,
-    liveQuality: l || DEFAULT_VIDEO_SETTINGS.liveQuality
+    liveQuality: l || DEFAULT_VIDEO_SETTINGS.liveQuality,
+    autoRotatePortrait: raw.autoRotatePortrait === true
   };
 }
 
@@ -168,7 +170,8 @@ export function normalizeVideoSettings(raw) {
     videoQuality: findById(VIDEO_QUALITY_OPTIONS, src.videoQuality,
                            DEFAULT_VIDEO_SETTINGS.videoQuality).id,
     liveQuality: findById(LIVE_QUALITY_OPTIONS, src.liveQuality,
-                          DEFAULT_VIDEO_SETTINGS.liveQuality).id
+                          DEFAULT_VIDEO_SETTINGS.liveQuality).id,
+    autoRotatePortrait: src.autoRotatePortrait === true
   };
 }
 
@@ -249,4 +252,12 @@ export function playerModeLabel(settings) {
 
 export function isSystemPlayer(settings) {
   return normalizeVideoSettings(settings).playerMode === 'system';
+}
+
+export function isAutoRotatePortrait(settings) {
+  return normalizeVideoSettings(settings).autoRotatePortrait === true;
+}
+
+export function autoRotatePortraitLabel(settings) {
+  return isAutoRotatePortrait(settings) ? '开启' : '关闭';
 }

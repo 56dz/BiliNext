@@ -781,7 +781,7 @@ static int elem_has_prop(const char *factory_name, const char *prop_name) {
  *   · swScale=0（X6 Pro）照旧：rotation 交给 mppvideodec + kmssink 硬件旋转。
  */
 static int decoder_rotation(void) {
-    return g_w.use_wayland ? 0 : g_w.rotate;
+    return g_w.rotate;
 }
 
 /* ---------------- Wayland overlay (waylandsink) 动态解析 ---------------- */
@@ -4092,7 +4092,7 @@ static void do_open(pb2_open_req_t *req) {
             g_w.wl_surface = wls;
             phys_to_wl_rect(req->x, req->y, req->w, req->h,
                             &g_w.wl_x, &g_w.wl_y, &g_w.wl_w, &g_w.wl_h);
-            g_w.rotate = 0; /* Weston 已旋转 DSI-1，waylandsink 用逻辑横屏坐标 */
+            g_w.rotate = (req->transpose == 0) ? 90 : 0; /* Weston 已旋转 DSI-1：横屏 0°，竖屏顺时针 90° */
             pb2_logf("OPEN waylandsink enabled: disp=%p surf=%p wl_rect=(%d,%d,%d,%d)",
                      wld, wls, g_w.wl_x, g_w.wl_y, g_w.wl_w, g_w.wl_h);
         }

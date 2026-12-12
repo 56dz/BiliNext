@@ -5243,7 +5243,7 @@ async function main() {
       '沉浸态信箱盒子必须换成整个视口（与 play_session 逐像素同源）');
     const ps = fsx.readFileSync(
       pathx.join(__dirname, '..', 'src', 'services', 'play_session.js'), 'utf8');
-    assert.ok(/const areaBox = band\.full/.test(ps),
+    assert.ok(/const areaBox =[\s\S]{0,400}band\.full/.test(ps),
       '起播矩形也要认沉浸态（否则起播时开关侧栏画面会跳）');
 
     // ④ 全屏彻底消失：中列不再让位、进度条在右列常驻
@@ -6150,10 +6150,10 @@ async function main() {
     const fsMod = require('fs');
     const pathMod = require('path');
     const vueSrc = fsMod.readFileSync(pathMod.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
-    assert.ok(vueSrc.includes('v-if="dmUiVisible && ui.side" class="dm-layer" :style="dmFullLayerStyle"'), '全屏独立弹幕层应挂载在 .pright 之后');
+    assert.ok(vueSrc.includes('v-if="dmUiVisible && ui.side && !isPortraitPlay" class="dm-layer" :style="dmFullLayerStyle"') || vueSrc.includes('v-if="dmUiVisible && ui.side" class="dm-layer" :style="dmFullLayerStyle"'), '全屏独立弹幕层应挂载在 .pright 之后');
     assert.ok(vueSrc.includes('v-if="dmUiVisible && !ui.side" class="dm-layer" :style="dmLayerStyle"'), '普通态弹幕层应仅在非全屏挂载');
     assert.ok(vueSrc.includes('const dmMode = this.dm.mode;'), '全屏模式应保持用户选择的弹幕区域档位（如 1/4 / 1/2 / 全屏）');
-    assert.ok(vueSrc.includes('const dmWidth = isFull ? this.L.num.width : this.midW;'), '全屏模式应使用整屏宽度滚动');
+    assert.ok(vueSrc.includes('isFull ? this.L.num.width : this.midW'), '全屏模式应使用整屏宽度滚动');
   });
 
   test('danmaku: feed 文本按行、竖线换行清洗、超长截断', () => {
@@ -6589,7 +6589,7 @@ async function main() {
       '沉浸态左列必须保留宽度、用 punch-hole 清屏且不遮挡放大画面');
     assert.ok(/<div v-if="ui\.side" class="pside-clear" :style="L\.playRight"/.test(vue),
       '沉浸态右列必须保留宽度、用 punch-hole 清屏且不遮挡放大画面');
-    assert.ok(/v-if="mode === 'play'" class="pleft"/.test(vue),
+    assert.ok(/v-if="mode === 'play'(?: && !isPortraitPlay)?" class="pleft"/.test(vue),
       '左列容器在任何状态下都要渲染（宽度占位决定中列位置）');
     assert.ok(/exitFullForInteract/.test(vue), '互动题面出现必须先退沉浸（否则没有可点的地方）');
     assert.ok(/canAutoHide/.test(vue) && /scheduleAutoHide/.test(vue) && /clearAutoHide/.test(vue),
@@ -6639,7 +6639,7 @@ async function main() {
     /* 沉浸态只换左右两列的内容：两列纯黑占位，中列一个像素不动。 */
     assert.ok(/<div v-if="ui\.side" class="pside-clear"/.test(vue) && /\.pside-clear\s*\{/.test(less),
       '沉浸时左右列必须保留宽度、只铺纯黑占位（不能 v-if 掉，否则中列会左移）');
-    assert.ok(/v-if="mode === 'play'" class="pleft"/.test(vue),
+    assert.ok(/v-if="mode === 'play'(?: && !isPortraitPlay)?" class="pleft"/.test(vue),
       '左列容器在全屏态也要渲染（宽度占位决定中列位置）');
     /* 【3.5.32】进度条搬到左列（用户 m02342-1：要压在播放键/±10s/字幕那一排上方）。
      * 类名仍叫 pright-bar（历史名，改它要连带 diag/less/多轮断言），
@@ -8234,16 +8234,107 @@ async function main() {
     const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
     const lessSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'styles', 'base.less'), 'utf8');
     const sysIdx = vueSrc.indexOf('onOpenInSystemPlayer');
-    const headDlIdx = vueSrc.indexOf('{{ dlHeadBtnText }}');
+    const headDlIdx = vueSrc.indexOf('onTapDownload');
     const upIdx = vueSrc.indexOf('class="pup-row"');
     const dlIdx = vueSrc.indexOf('v-if="!isLivePlay && dlProgressVisible" class="pdl-btn"');
     const noteIdx = vueSrc.indexOf('class="pnote"');
-    assert.ok(sysIdx > 0 && headDlIdx > sysIdx && upIdx > headDlIdx, '缓存视频按钮必须位于系统播放旁边');
+    assert.ok(sysIdx > 0 && headDlIdx > sysIdx && upIdx > headDlIdx, '下载缓存按钮必须位于系统播放旁边');
     assert.ok(dlIdx > upIdx && noteIdx > dlIdx, '进度条必须位于作者头像名称下方且点击后才显示');
     assert.ok(vueSrc.indexOf('class="pdl-fill"') > dlIdx, '进度条必须包含灰色进度块 .pdl-fill');
     assert.ok(vueSrc.indexOf("setMySpaceOrder('cache')") > 0, '我的页必须包含视频缓存入口');
     assert.ok(vueSrc.indexOf('onToggleGuestCache') > 0, '未登录态我的页也必须可查看视频缓存');
     assert.ok(lessSrc.indexOf('.pdl-btn {') > 0 && lessSrc.indexOf('.pdl-fill {') > 0, 'base.less 必须定义进度条样式');
+  });
+
+  test('video_settings: autoRotatePortrait 开关默认关闭、归一化与文案', () => {
+    assert.strictEqual(vsMod.DEFAULT_VIDEO_SETTINGS.autoRotatePortrait, false);
+    assert.strictEqual(vsMod.isAutoRotatePortrait(vsMod.DEFAULT_VIDEO_SETTINGS), false);
+    assert.strictEqual(vsMod.autoRotatePortraitLabel(vsMod.DEFAULT_VIDEO_SETTINGS), '关闭');
+    const on = vsMod.normalizeVideoSettings({ version: 2, autoRotatePortrait: true });
+    assert.strictEqual(on.autoRotatePortrait, true);
+    assert.strictEqual(vsMod.isAutoRotatePortrait(on), true);
+    assert.strictEqual(vsMod.autoRotatePortraitLabel(on), '开启');
+    assert.strictEqual(vsMod.normalizeVideoSettings({ version: 2, autoRotatePortrait: 'yes' }).autoRotatePortrait, false);
+  });
+
+  test('layout + device_profile: 竖屏 Story 三分区守恒与 9:16 旋转物理矩形对齐', async () => {
+    const dpMod = await import('../src/services/device_profile.js');
+    const pX6 = dpMod.buildProfile({ name: 'x6p' });
+    const pt = pX6.layout.portraitPlay;
+    assert.strictEqual(pt.pw, 266);
+    assert.strictEqual(pt.ph, 960);
+    assert.strictEqual(pt.topH + pt.videoH + pt.bottomH, 960);
+    assert.strictEqual(pt.videoH, 473);
+    assert.strictEqual(pt.videoX, pt.bottomH);
+    const r916 = dpMod.playVideoRectsFor(1080, 1920, pX6, false, pX6.portraitVideoArea, true);
+    assert.strictEqual(r916.physical.width, 266);
+    assert.strictEqual(r916.physical.height, 472);
+    assert.strictEqual(r916.physical.x, 0);
+    assert.strictEqual(r916.physical.y, pt.topH);
+    const pX7 = dpMod.buildProfile({ name: 'x7p' });
+    const pt7 = pX7.layout.portraitPlay;
+    assert.strictEqual(pt7.topH + pt7.videoH + pt7.bottomH, 936);
+  });
+
+  test('play_session: 开启自动旋转后竖屏视频自动转 transpose=0，横屏保持 transpose=2', async () => {
+    const psMod = await import('../src/services/play_session.js');
+    assert.strictEqual(psMod.isPortraitVideo(720, 1280), true);
+    assert.strictEqual(psMod.isPortraitVideo(1280, 720), false);
+    assert.strictEqual(psMod.isPortraitVideo(720, 720), false);
+    const opened = [];
+    const ctxOn = {
+      videoSettings: Object.assign({}, vsMod.DEFAULT_VIDEO_SETTINGS, { autoRotatePortrait: true }),
+      player: {
+        openSession: async (args) => {
+          opened.push(args);
+          return { ok: true, outWidth: args.rect.width, outHeight: args.rect.height, fps: 30, audioRate: 48000 };
+        }
+      }
+    };
+    const rPt = await psMod.openVideo(ctxOn, {
+      bvid: 'BV1pttest',
+      cid: 101,
+      title: '竖屏测试',
+      width: 1080,
+      height: 1920,
+      durationMs: 60000,
+      localPath: '/userdisk/BiliNextCache/BV1pttest_101.mkv'
+    });
+    assert.strictEqual(rPt.ok, true);
+    assert.strictEqual(rPt.session.portrait, true);
+    assert.strictEqual(opened[0].transpose, 0);
+    assert.strictEqual(opened[0].rect.width, 266);
+    assert.strictEqual(opened[0].rect.height, 472);
+
+    const rLs = await psMod.openVideo(ctxOn, {
+      bvid: 'BV1lstest',
+      cid: 102,
+      title: '横屏测试',
+      width: 1920,
+      height: 1080,
+      durationMs: 60000,
+      localPath: '/userdisk/BiliNextCache/BV1lstest_102.mkv'
+    });
+    assert.strictEqual(rLs.ok, true);
+    assert.strictEqual(rLs.session.portrait, false);
+    assert.strictEqual(opened[1].transpose, 2);
+  });
+
+  test('竖屏 Story UI 接线: 设置开关 + 缓存改名 + 竖屏按钮 + 悬浮进度条/全屏/缩放/简介直出', () => {
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const lessSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'styles', 'base.less'), 'utf8');
+    assert.ok(vueSrc.indexOf('竖屏视频自动旋转') > 0 && vueSrc.indexOf('onToggleAutoRotatePortrait') > 0, '设置页必须包含竖屏视频自动旋转开关');
+    assert.ok(vueSrc.indexOf("return '缓存';") > 0 && vueSrc.indexOf("return '缓存视频';") === -1, '缓存按钮文案必须改为「缓存」');
+    assert.ok(vueSrc.indexOf('onTogglePortraitMode') > 0 && vueSrc.indexOf('ic.rotateScreen') > 0 && vueSrc.indexOf('ic.sysPlay') > 0 && vueSrc.indexOf('ic.download') > 0, '横竖屏顶栏必须使用系统播放/下载/屏幕旋转图标');
+    assert.ok(vueSrc.indexOf('v-if="isPortraitPlay"') > 0, '必须包含竖屏播放态模板');
+    assert.ok(vueSrc.indexOf('class="pt-video-ov"') > 0 && vueSrc.indexOf('class="pt-dm-layer"') > 0 && vueSrc.indexOf('class="pt-cc-overlay"') > 0, '竖屏播放态必须包含弹幕与字幕叠加层');
+    assert.ok(vueSrc.indexOf('class="pt-poverlay-bar"') > 0 && vueSrc.indexOf(':style="ptFullOvStyle"') > 0, '竖屏播放态必须包含悬浮进度条与全屏叠加层');
+    assert.ok(vueSrc.indexOf('seekBarVal"') === -1, '禁止再出现 seekBarVal 拼写错误导致进度条停在 0');
+    assert.ok(vueSrc.indexOf('简介详情') === -1 && vueSrc.indexOf('pt-feed-row') === -1, '竖屏底栏必须移除「简介详情」与冗余「评论」按钮');
+    assert.ok(vueSrc.indexOf('class="pt-story-desc-scroll"') > 0 && vueSrc.indexOf('class="pt-story-bottom"') > 0, '简介必须直接放在标题下方并将互动/播控区下移');
+    assert.ok(vueSrc.indexOf('ptPreviewReplies') > 0 && vueSrc.indexOf('更多评论请点击评论区按钮查看') > 0, '简介下方剩余空间必须展示预览评论及底部引导文案');
+    assert.ok(vueSrc.indexOf('openPtComments') > 0 && vueSrc.indexOf('closePtComments') > 0, '竖屏播放态必须包含评论抽屉切换');
+    assert.ok(lessSrc.indexOf('.pt-slot {') > 0 && lessSrc.indexOf('.pt-story-wrap {') > 0 && lessSrc.indexOf('.pt-poverlay-bar {') > 0, 'base.less 必须定义竖屏 Story 与悬浮进度条样式');
   });
 
 }

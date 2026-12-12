@@ -254,7 +254,7 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     if (duration_ms < 0) duration_ms = 0;
     if (fps < 1) fps = 24;
     if (fps > 240) fps = 240;
-    if (transpose < 1 || transpose > 3) transpose = 1;
+    if (transpose < 0 || transpose > 3) transpose = 2;
     if (fps_cap < 1 || fps_cap > 120) fps_cap = 0;
 
     req = (pb2_open_req_t *)calloc(1, sizeof(*req));

@@ -109,6 +109,20 @@ export function buildLayout(width, height) {
   const rightColH = H;
   const rightBodyH = Math.max(60, H - rightInputH);
 
+  // ---------- 竖屏播放态（仿 B 站手机竖屏 Story 模式：顶栏 56 + 9:16 视频 473 + 底部互动/评论抽屉 431 = 960） ----------
+  const pW = H;
+  const pH = W;
+  const pTopH = clamp(round((56 * pH) / BASE.width), 48, 64);
+  const pBottomMin = 260;
+  const pVideoIdeal = round((pW * 16) / 9);
+  const pVideoH = clamp(pVideoIdeal, 240, Math.max(240, pH - pTopH - pBottomMin));
+  const pBottomH = Math.max(180, pH - pTopH - pVideoH);
+  const pVideoX = pBottomH;
+  const pBottomTabsH = 34;
+  const pBottomInputH = 36;
+  const pBottomScrollH = Math.max(100, pBottomH - pBottomTabsH - pBottomInputH - 12);
+  const pSeekTrackW = Math.max(80, pW - 92);
+
   // ---------- 图文态 ----------
   const bodyW = W - ICON_BAR_WIDTH;
 
@@ -185,6 +199,18 @@ export function buildLayout(width, height) {
       sendW: sendW,
       backW: backW
     },
+    portraitPlay: {
+      pw: pW,
+      ph: pH,
+      topH: pTopH,
+      videoH: pVideoH,
+      bottomH: pBottomH,
+      videoX: pVideoX,
+      bottomTabsH: pBottomTabsH,
+      bottomInputH: pBottomInputH,
+      bottomScrollH: pBottomScrollH,
+      seekTrackW: pSeekTrackW
+    },
     article: {
       bodyW: bodyW,
       // 正文左右 padding 各 8 → 图片/封面可用宽
@@ -242,7 +268,15 @@ export function layoutStyles(L) {
       rightBodyH: L.play.rightBodyH,
       cover: L.article.coverW,
       artInnerFull: L.article.innerFullW,
-      artInnerSide: L.article.innerSideW
+      artInnerSide: L.article.innerSideW,
+      pW: L.portraitPlay.pw,
+      pH: L.portraitPlay.ph,
+      pTopH: L.portraitPlay.topH,
+      pVideoH: L.portraitPlay.videoH,
+      pBottomH: L.portraitPlay.bottomH,
+      pVideoX: L.portraitPlay.videoX,
+      pBottomScrollH: L.portraitPlay.bottomScrollH,
+      pSeekTrackW: L.portraitPlay.seekTrackW
     },
     page: page,
     body: page,
@@ -320,6 +354,23 @@ export function layoutStyles(L) {
     articlePaperSide: { width: px(L.article.paperSideW) },
     articleComments: { width: px(L.article.commentW), height: px(L.height) },
     articleCommentsInner: { width: px(Math.max(120, L.article.commentW - 16)) },
-    cover: { width: px(L.article.coverW) }
+    cover: { width: px(L.article.coverW) },
+    // 竖屏播放 3 分区（逻辑横屏排布：左=底部互动/评论抽屉，中=视频洞，右=顶栏）
+    ptBottomSlot: { width: px(L.portraitPlay.bottomH), height: px(L.height) },
+    ptVideoSlot: { width: px(L.portraitPlay.videoH), height: px(L.height) },
+    ptTopSlot: { width: px(L.portraitPlay.topH), height: px(L.height) },
+    ptBottomInner: {
+      width: px(L.portraitPlay.pw),
+      height: px(L.portraitPlay.bottomH),
+      transform: 'translate(' + round((L.portraitPlay.bottomH - L.portraitPlay.pw) / 2) + 'px, ' + round((L.portraitPlay.pw - L.portraitPlay.bottomH) / 2) + 'px) rotate(90deg)'
+    },
+    ptTopInner: {
+      width: px(L.portraitPlay.pw),
+      height: px(L.portraitPlay.topH),
+      transform: 'translate(' + round((L.portraitPlay.topH - L.portraitPlay.pw) / 2) + 'px, ' + round((L.portraitPlay.pw - L.portraitPlay.topH) / 2) + 'px) rotate(90deg)'
+    },
+    ptBottomScroll: { width: px(L.portraitPlay.pw - 16), height: px(L.portraitPlay.bottomScrollH) },
+    ptBottomRow: { width: px(L.portraitPlay.pw - 16) },
+    ptSeekTrack: { width: px(L.portraitPlay.seekTrackW) }
   };
 }

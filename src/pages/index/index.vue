@@ -265,7 +265,7 @@
          【3.5.6 第二十一轮】全屏时**整列保留原宽度**，只把内容换成纯黑占位。
          不能 v-if 掉这一列：它一旦消失，中列会左移，视频洞的位置就变了 ——
          而 KMS 平面按固定矩形出画，洞和画面对不上就是"画面跑到左边"。 -->
-    <div v-if="mode === 'play'" class="pleft" :style="s2(L.playLeft, s2(themeStyles.playPanel, { opacity: playSideOpacity }))">
+    <div v-if="mode === 'play' && !isPortraitPlay" class="pleft" :style="s2(L.playLeft, s2(themeStyles.playPanel, { opacity: playSideOpacity }))">
       <!-- 【3.5.13】沉浸占位：单击画面隐藏左右侧栏时，这一列换成同宽同高的
            纯黑。**必须继续占着像素**，不能 v-if 掉：它一旦消失，中列会左移，
            而 KMS 平面按固定矩形出画，洞和画面对不上就是"画面跑到左边"。
@@ -286,10 +286,13 @@
             <image class="pback-icon" :src="ic.back" :width="24" :height="24"></image>
           </div>
           <div v-if="!isLivePlay" class="psys-btn" :style="themeStyles.playPill" @click="onOpenInSystemPlayer">
-            <text class="psys-btn-t" :style="themeStyles.playText" @click="onOpenInSystemPlayer">系统播放</text>
+            <image class="psys-ic" :src="ic.sysPlay" :width="18" :height="18" @click="onOpenInSystemPlayer"></image>
           </div>
           <div v-if="!isLivePlay" class="psys-btn" :style="dlBtnBoxStyle" @click="onTapDownload">
-            <text class="psys-btn-t" :style="dlBtnTextStyle" @click="onTapDownload">{{ dlHeadBtnText }}</text>
+            <image class="psys-ic" :src="dlState.status === 'cached' ? ic.downloadOn : ic.download" :width="18" :height="18" @click="onTapDownload"></image>
+          </div>
+          <div v-if="!isLivePlay" class="psys-btn" :style="themeStyles.playPill" @click="onTogglePortraitMode">
+            <image class="psys-ic" :src="ic.rotateScreen" :width="18" :height="18" @click="onTogglePortraitMode"></image>
           </div>
         </div>
         <text class="ptitle" :style="themeStyles.playText">{{ infoTitle }}</text>
@@ -955,6 +958,13 @@
               </div>
               <text class="mine-value" :style="themeStyles.accentText">{{ lqText() }} ›</text>
             </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onToggleAutoRotatePortrait">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">竖屏视频自动旋转</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">识别到竖屏视频（高大于宽）时自动旋转画面并切换竖屏布局</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">{{ autoRotatePortraitText() }} ›</text>
+            </div>
           </template>
 
           <!-- 弹幕与字幕 -->
@@ -1046,7 +1056,7 @@
          三列的位置和宽度在任何状态下都相同，视频洞一个像素都不动。
          全屏只是把左列内容换成纯黑、右列内容换成控制面板。 -->
     <div
-      v-if="mode === 'play'"
+      v-if="mode === 'play' && !isPortraitPlay"
       class="pmid"
       :style="midStyle"
     >
@@ -1157,7 +1167,7 @@
          直播的评论流与点播不同族（弹幕式、实时滚动），复用点播评论区语义不对；
          而且三个按钮（含收藏）在直播态已隐藏，favOverlay 永远不会被打开，
          整列一起隐藏是安全的。隐藏后中列视频区靠 .pvideo-live 撑满 266px。 -->
-    <div v-if="mode === 'play' && !isLivePlay" class="pright" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))">
+    <div v-if="mode === 'play' && !isLivePlay && !isPortraitPlay" class="pright" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))">
       <!-- 【3.5.6 第二十一轮：全屏 = 只换右列内容，不动视频】
            用户要求：点全屏后不对视频位置做任何改动，把进度条 / 播放 / 退出全屏 /
            互动选项挪到右手边。所以这一列在任何状态下都占着同样的像素，
@@ -1422,6 +1432,400 @@
     <div v-if="isLivePlay && ui.side" class="pside-clear" :style="L.playRight" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
     <div v-else-if="isLivePlay" class="pright-fill" :style="s2(L.playRight, s2(themeStyles.playPanel, { opacity: playSideOpacity }))"></div>
 
+    <!-- ==================== 竖屏播放页（仿 B 站手机竖屏 Story 布局，3 逻辑列 = 底栏431 + 视频473 + 顶栏56） ==================== -->
+    <template v-if="isPortraitPlay">
+      <!-- 逻辑左列 → 物理底部（266×431）：磨砂玻璃互动/播控区 或 评论/分P 抽屉 -->
+      <div class="pt-slot" :style="s2(L.ptBottomSlot, themeStyles.page)">
+        <div v-if="ui.side" class="pside-clear" :style="L.ptBottomSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+          <video class="pside-clear-v" :style="L.ptBottomSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></video>
+        </div>
+        <div v-if="!ui.side" class="pt-inner" :style="s2(L.ptBottomInner, themeStyles.page)">
+          <!-- 互动视频选项 -->
+          <template v-if="interact.visible">
+            <div class="pt-drawer-head">
+              <text class="pt-drawer-title" :style="themeStyles.text">{{ interactTitle }}</text>
+              <div class="pt-pill" :style="themeStyles.pill" @click="onInteractClose">
+                <text class="pt-pill-t" :style="themeStyles.text" @click="onInteractClose">收起</text>
+              </div>
+            </div>
+            <scroller class="pt-scroll" :style="L.ptBottomScroll">
+              <div
+                v-for="(ch, ci) in interactChoices"
+                :key="'ptic' + ch.id + '_' + ci"
+                class="pt-choice"
+                :style="ch.isDefault ? themeStyles.accentBox : themeStyles.card"
+                @click="onChoiceTap(ch)"
+              >
+                <text class="pt-choice-t" :style="themeStyles.text">{{ (ci + 1) + '. ' + ch.option }}</text>
+              </div>
+            </scroller>
+          </template>
+
+          <!-- 收藏夹选择 -->
+          <template v-if="!interact.visible && favOverlay">
+            <div class="pt-drawer-head">
+              <text class="pt-drawer-title" :style="themeStyles.text">选择收藏夹</text>
+              <div class="pt-pill" :style="themeStyles.pill" @click="closeFavOverlay">
+                <text class="pt-pill-t" :style="themeStyles.accentText" @click="closeFavOverlay">关闭</text>
+              </div>
+            </div>
+            <scroller class="pt-scroll" :style="L.ptBottomScroll">
+              <div
+                v-for="f in favFolders"
+                :key="'ptf' + f.id"
+                class="pt-fav-row"
+                :style="s2(L.ptBottomRow, f.has ? themeStyles.accentBox : themeStyles.card)"
+                @click="onFavPick(f)"
+              >
+                <text class="pt-fav-name" :style="f.has ? themeStyles.accentText : themeStyles.text">{{ f.title }}</text>
+                <text class="pt-fav-cnt" :style="f.has ? themeStyles.accentText : themeStyles.textDim">{{ f.count }}</text>
+              </div>
+              <text v-if="favStatus" class="pt-status" :style="themeStyles.textDim">{{ favStatus }}</text>
+            </scroller>
+          </template>
+
+          <!-- Story 主态（未展开评论抽屉）：BiliNext 磨砂玻璃卡片风格 -->
+          <template v-if="!interact.visible && !favOverlay && !ptCommentOpen">
+            <div class="pt-story-wrap">
+              <div class="pt-info-card" :style="themeStyles.card">
+                <div class="pt-up-row" @click="openSpaceFromPlay">
+                  <image v-if="infoFace" class="pt-up-face" :src="infoFace" :width="28" :height="28" @click="openSpaceFromPlay"></image>
+                  <div class="pt-up-meta" @click="openSpaceFromPlay">
+                    <text class="pt-up-name" :style="themeStyles.accentText" @click="openSpaceFromPlay">{{ infoUpLine }}</text>
+                    <text class="pt-up-note" :style="themeStyles.textMuted">{{ pnoteText || stateLabel }}</text>
+                  </div>
+                </div>
+                <text class="pt-title" :style="themeStyles.text">{{ infoTitle }}</text>
+              </div>
+
+              <scroller class="pt-story-desc-scroll">
+                <div v-if="hasDesc" class="pt-desc-card" :style="s2(L.ptBottomRow, themeStyles.card)">
+                  <text class="pt-story-desc" :style="themeStyles.textDim">{{ playDesc }}</text>
+                </div>
+                <div class="pt-prev-head">
+                  <div class="pt-prev-dot" :style="themeStyles.accentBg"></div>
+                  <text class="pt-prev-title" :style="themeStyles.text">热门评论{{ replyCount ? ' · ' + formatCount(replyCount) : '' }}</text>
+                </div>
+                <div
+                  v-for="rp in ptPreviewReplies"
+                  :key="'ptprev' + rp.rpid"
+                  class="pt-prev-rp"
+                  :style="s2(L.ptBottomRow, themeStyles.card)"
+                >
+                  <div class="pt-rp-head">
+                    <text class="pt-rp-name" :style="themeStyles.textDim">{{ rp.name }}</text>
+                    <text class="pt-rp-time" :style="themeStyles.textMuted">{{ replyTime(rp) }}</text>
+                  </div>
+                  <text class="pt-prev-msg" :style="themeStyles.text">{{ rp.message }}</text>
+                </div>
+                <text v-if="!ptPreviewReplies.length && replyLoading" class="pt-prev-hint" :style="themeStyles.textMuted">评论加载中…</text>
+                <text v-if="!ptPreviewReplies.length && !replyLoading" class="pt-prev-hint" :style="themeStyles.textMuted">{{ replyStatus || '暂无评论' }}</text>
+                <div v-if="ptPreviewReplies.length" class="pt-prev-hint-box" :style="s2(L.ptBottomRow, themeStyles.pill)">
+                  <text class="pt-prev-hint-t" :style="themeStyles.textDim">更多评论请点击评论区按钮查看</text>
+                </div>
+              </scroller>
+
+              <div class="pt-story-bottom">
+                <!-- 4 键互动排：点赞 / 评论(唯一打开评论入口) / 投币 / 收藏 -->
+                <div class="pt-act-row">
+                  <div class="pt-act-btn" :style="act.like ? themeStyles.accentBox : themeStyles.pill" @click="onToggleLike">
+                    <image class="pt-act-ic" :src="act.like ? ic.likeOn : ic.like" :width="22" :height="22" @click="onToggleLike"></image>
+                    <text class="pt-act-cnt" :style="act.like ? themeStyles.accentText : themeStyles.textDim" @click="onToggleLike">{{ formatCount(act.likeCount) }}</text>
+                  </div>
+                  <div class="pt-act-btn" :style="themeStyles.pill" @click="openPtComments('reply')">
+                    <image class="pt-act-ic" :src="ic.comment" :width="22" :height="22" @click="openPtComments('reply')"></image>
+                    <text class="pt-act-cnt" :style="themeStyles.textDim" @click="openPtComments('reply')">{{ replyCount ? formatCount(replyCount) : '评论' }}</text>
+                  </div>
+                  <div class="pt-act-btn" :style="act.coin ? themeStyles.accentBox : themeStyles.pill" @click="onAddCoin">
+                    <image class="pt-act-ic" :src="act.coin ? ic.coinOn : ic.coin" :width="22" :height="22" @click="onAddCoin"></image>
+                    <text class="pt-act-cnt" :style="act.coin ? themeStyles.accentText : themeStyles.textDim" @click="onAddCoin">{{ formatCount(act.coinCount) }}</text>
+                  </div>
+                  <div class="pt-act-btn" :style="act.fav ? themeStyles.accentBox : themeStyles.pill" @click="openFavOverlay">
+                    <image class="pt-act-ic" :src="act.fav ? ic.starOn : ic.star" :width="22" :height="22" @click="openFavOverlay"></image>
+                    <text class="pt-act-cnt" :style="act.fav ? themeStyles.accentText : themeStyles.textDim" @click="openFavOverlay">{{ formatCount(act.favCount) }}</text>
+                  </div>
+                </div>
+
+                <!-- 播控 5 键 -->
+                <div class="pt-ctrl-row">
+                  <div class="pt-ctrl-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
+                    <image class="pt-ctrl-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="16" :height="16" @click="onTogglePlay"></image>
+                  </div>
+                  <div class="pt-ctrl-btn" :style="themeStyles.pill" @click="onSeekStep(-10000)">
+                    <text class="pt-ctrl-t" :style="themeStyles.text" @click="onSeekStep(-10000)">-10s</text>
+                  </div>
+                  <div class="pt-ctrl-btn" :style="themeStyles.pill" @click="onSeekStep(10000)">
+                    <text class="pt-ctrl-t" :style="themeStyles.text" @click="onSeekStep(10000)">+10s</text>
+                  </div>
+                  <div class="pt-ctrl-btn" :style="dm.mode !== 'off' ? themeStyles.accentBox : themeStyles.pill" @click="onDmToggle">
+                    <text class="pt-ctrl-t" :style="dm.mode !== 'off' ? themeStyles.accentText : themeStyles.text" @click="onDmToggle">{{ dmBtnText }}</text>
+                  </div>
+                  <div v-if="ccHasTracks" class="pt-ctrl-btn" :style="cc.on ? themeStyles.accentBox : themeStyles.pill" @click="onCcToggle">
+                    <text class="pt-ctrl-t" :style="cc.on ? themeStyles.accentText : themeStyles.text" @click="onCcToggle">字幕</text>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 评论 / 分P / 合集抽屉（只能通过点赞旁边的评论按钮打开，磨砂玻璃卡片） -->
+          <template v-if="!interact.visible && !favOverlay && ptCommentOpen">
+            <div class="pt-drawer-head">
+              <div class="pt-tabs">
+                <div class="pt-tab" :style="ptTab === 'reply' ? themeStyles.accentBox : themeStyles.pill" @click="ptTab = 'reply'">
+                  <text class="pt-tab-t" :style="ptTab === 'reply' ? themeStyles.accentText : themeStyles.textDim" @click="ptTab = 'reply'">评论{{ replyCount ? ' ' + replyCount : '' }}</text>
+                </div>
+                <div v-if="epHasPages" class="pt-tab" :style="ptTab === 'pages' ? themeStyles.accentBox : themeStyles.pill" @click="ptTab = 'pages'">
+                  <text class="pt-tab-t" :style="ptTab === 'pages' ? themeStyles.accentText : themeStyles.textDim" @click="ptTab = 'pages'">{{ epPageLabel }}</text>
+                </div>
+                <div v-if="epHasSeason" class="pt-tab" :style="ptTab === 'season' ? themeStyles.accentBox : themeStyles.pill" @click="ptTab = 'season'">
+                  <text class="pt-tab-t" :style="ptTab === 'season' ? themeStyles.accentText : themeStyles.textDim" @click="ptTab = 'season'">{{ epSeasonLabel }}</text>
+                </div>
+              </div>
+              <div class="pt-close-btn" :style="themeStyles.pill" @click="closePtComments">
+                <text class="pt-pill-t" :style="themeStyles.text" @click="closePtComments">收起</text>
+              </div>
+            </div>
+
+            <scroller class="pt-scroll" :style="L.ptBottomScroll">
+              <!-- 评论列表 / 评论详情 -->
+              <template v-if="ptTab === 'reply'">
+                <template v-if="replyDetail">
+                  <div class="pt-rv-back" :style="themeStyles.pill" @click="closeReplyDetail">
+                    <text class="pt-pill-t" :style="themeStyles.text" @click="closeReplyDetail">‹ 返回评论</text>
+                  </div>
+                  <div class="pt-rv-card" :style="s2(L.ptBottomRow, themeStyles.card)">
+                    <text class="pt-rv-name" :style="themeStyles.accentText">{{ replyDetail.name }} · {{ replyTime(replyDetail) }}</text>
+                    <text class="pt-rv-msg" :style="themeStyles.text">{{ replyDetail.message }}</text>
+                  </div>
+                  <div v-for="ch in replyOpen.items.slice(0, replyOpen.shown)" :key="'ptrd' + ch.rpid" class="pt-rp-row" :style="s2(L.ptBottomRow, themeStyles.card)">
+                    <text class="pt-rp-name" :style="themeStyles.textDim">{{ ch.name }}</text>
+                    <text class="pt-rp-msg" :style="themeStyles.text">{{ ch.message }}</text>
+                  </div>
+                  <div v-if="!replyOpen.loading && (replyOpen.shown < replyOpen.items.length || !replyOpen.noMore)" class="pt-more-btn" :style="themeStyles.pill" @click="moreChildren">
+                    <text class="pt-pill-t" :style="themeStyles.accentText" @click="moreChildren">更多回复</text>
+                  </div>
+                </template>
+                <template v-else>
+                  <text v-if="replyStatus" class="pt-status" :style="themeStyles.textDim">{{ replyStatus }}</text>
+                  <div v-for="rp in replies" :key="'ptrp' + rp.rpid" class="pt-rp-row" :style="s2(L.ptBottomRow, themeStyles.card)" @click="openReplyDetail(rp)">
+                    <div class="pt-rp-head">
+                      <text class="pt-rp-name" :style="themeStyles.textDim" @click="openSpaceFromReply(rp)">{{ rp.name }}</text>
+                      <text class="pt-rp-time" :style="themeStyles.textMuted">{{ replyTime(rp) }}</text>
+                    </div>
+                    <text class="pt-rp-msg" :style="themeStyles.text" @click="openReplyDetail(rp)">{{ rp.message }}</text>
+                  </div>
+                  <div v-if="replies.length && !replyNoMore" class="pt-more-btn" :style="themeStyles.pill" @click="loadMoreReplies">
+                    <text class="pt-pill-t" :style="themeStyles.accentText" @click="loadMoreReplies">{{ replyLoading ? '加载中…' : '加载更多评论' }}</text>
+                  </div>
+                  <text v-if="!replies.length && !replyLoading && !replyStatus" class="pt-status" :style="themeStyles.textDim">暂无评论</text>
+                  <text v-if="!replies.length && replyLoading" class="pt-status" :style="themeStyles.textDim">评论加载中…</text>
+                </template>
+              </template>
+
+              <!-- 分P -->
+              <template v-if="ptTab === 'pages'">
+                <div
+                  v-for="(pg, pi) in ep.pages"
+                  :key="'ptpg' + pg.cid"
+                  class="pt-ep-row"
+                  :style="s2(L.ptBottomRow, pi === ep.pageIndex ? themeStyles.accentBox : themeStyles.card)"
+                  @click="onPickPage(pg, pi)"
+                >
+                  <text class="pt-ep-t" :style="pi === ep.pageIndex ? themeStyles.accentText : themeStyles.text">{{ 'P' + pg.page + ' · ' + (pg.title || '') }}</text>
+                </div>
+              </template>
+
+              <!-- 合集 -->
+              <template v-if="ptTab === 'season'">
+                <div
+                  v-for="row in epSeasonRows"
+                  :key="'ptse' + row.key"
+                  class="pt-ep-row"
+                  :style="s2(L.ptBottomRow, row.on ? themeStyles.accentBox : themeStyles.card)"
+                  @click="row.kind === 'ep' && onPickSeasonEp(row.row)"
+                >
+                  <text class="pt-ep-t" :style="row.on ? themeStyles.accentText : themeStyles.text">{{ row.kind === 'sec' ? row.title : (row.no + '. ' + row.row.title) }}</text>
+                </div>
+              </template>
+            </scroller>
+
+            <!-- 底部输入行 -->
+            <div class="pt-input-row">
+              <div class="pt-input-box" :style="themeStyles.pill" @click="onComposeReply">
+                <text class="pt-input-t" :style="themeStyles.textDim" @click="onComposeReply">{{ cinText || '发一条友善的评论…' }}</text>
+              </div>
+              <div class="pt-send-btn" :style="themeStyles.accentBg" @click="onSendReply">
+                <text class="pt-send-t" @click="onSendReply">发送</text>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- 逻辑中列 → 物理视频主画幅（266×473，不旋转，与 KMS/Wayland 平面严格 1:1 对齐） -->
+      <div
+        class="pt-video-slot"
+        :style="L.ptVideoSlot"
+        @click="onVideoTap"
+        @touchstart="onVideoTS"
+        @touchmove="onVideoTM"
+        @touchend="onVideoTE"
+        @touchcancel="onVideoTC"
+      >
+        <template v-if="holeVisible">
+          <div v-if="ptHoleLayout.top > 0" class="pvideo-pad" :style="ptHoleLayout.topStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+          <div v-if="ptHoleLayout.holeH > 0" class="pvideo-mid" :style="ptHoleLayout.midRowStyle">
+            <div class="pvideo-pad" :style="ptHoleLayout.leftStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+            <video
+              class="video-hole"
+              :style="ptHoleLayout.holeStyle"
+              @click="onVideoTap"
+              @touchstart="onVideoTS"
+              @touchmove="onVideoTM"
+              @touchend="onVideoTE"
+              @touchcancel="onVideoTC"
+            ></video>
+            <div class="pvideo-pad" :style="ptHoleLayout.rightStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+          </div>
+          <div v-if="ptHoleLayout.bot > 0" class="pvideo-pad" :style="ptHoleLayout.botStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+          <div
+            v-if="!ui.side && (dmUiVisible || ccOverlayVisible || popupBarVisible)"
+            class="pt-video-ov"
+            :style="ptVideoOvStyle"
+            @click="onVideoTap"
+            @touchstart="onVideoTS"
+            @touchmove="onVideoTM"
+            @touchend="onVideoTE"
+            @touchcancel="onVideoTC"
+          >
+            <div v-if="dmUiVisible" class="pt-dm-layer" :style="ptDmLayerStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+              <div v-for="lane in dm.uiLanes" :key="'ptdm' + lane.idx" class="dm-lane" :style="lane.style">
+                <text
+                  v-for="it in lane.items"
+                  :key="'ptdmi' + it.idStr"
+                  :class="dmItemClass"
+                  :style="it.style"
+                >{{ it.content }}</text>
+              </div>
+            </div>
+            <div class="pt-ov-spacer" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+            <div v-if="ccOverlayVisible" class="pt-cc-overlay" :style="ptCcOverlayStyle" @click="onVideoTap">
+              <text class="cc-text">{{ subtitleText }}</text>
+            </div>
+            <div v-if="popupBarVisible" class="pt-poverlay-bar" :style="ptOverlayBarStyle">
+              <div class="pt-pob-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
+                <image class="pt-pob-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="16" :height="16" @click="onTogglePlay"></image>
+              </div>
+              <text class="pt-cb-time" :style="themeStyles.accentText">{{ playCurText }}</text>
+              <seekbar
+                class="cb-seek"
+                :style="ptOverlayTrackStyle"
+                :min="0"
+                :max="seekBarMax"
+                :step="1"
+                :value="seekBarValue"
+                :activeColor="seekActiveColor"
+                :backgroundColor="seekTrackColor"
+                :handleColor="seekHandleColor"
+                :handleInnerColor="seekActiveColor"
+                :trackSize="seekTrackPx"
+                :handleSize="seekHandlePx"
+                @changing="onSeekChanging"
+                @change="onSeekChange"
+              ></seekbar>
+              <text class="pt-cb-time">{{ playDurText }}</text>
+              <div class="pt-pob-fs" @click="onToggleFullscreen">
+                <text class="pt-pob-fs-t" @click="onToggleFullscreen">{{ ui.side ? '退出' : '全屏' }}</text>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div v-if="!holeVisible" class="pt-idle-wrap" :style="L.ptVideoSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+          <text class="play-idle-text" :style="themeStyles.playTextDim">{{ playIdleText }}</text>
+        </div>
+      </div>
+
+      <!-- 逻辑右列 → 物理顶栏（266×56）：返回 + 横屏 / 缓存 / 系统（磨砂玻璃胶囊） -->
+      <div class="pt-slot" :style="s2(L.ptTopSlot, themeStyles.page)">
+        <div v-if="ui.side" class="pside-clear" :style="L.ptTopSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+          <video class="pside-clear-v" :style="L.ptTopSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></video>
+        </div>
+        <div v-if="!ui.side" class="pt-inner pt-top-inner" :style="s2(L.ptTopInner, themeStyles.page)">
+          <div class="pt-top-row">
+            <div class="pt-back" :style="themeStyles.pill" @click="onIbarBack">
+              <image class="pt-back-ic" :src="ic.back" :width="18" :height="18" @click="onIbarBack"></image>
+              <text class="pt-pill-t" :style="themeStyles.text" @click="onIbarBack">返回</text>
+            </div>
+            <div class="pt-top-actions">
+              <div class="pt-icon-btn" :style="themeStyles.pill" @click="onTogglePortraitMode">
+                <image class="pt-top-ic" :src="ic.rotateScreen" :width="18" :height="18" @click="onTogglePortraitMode"></image>
+              </div>
+              <div class="pt-icon-btn" :style="dlState.status === 'cached' ? themeStyles.accentBox : themeStyles.pill" @click="onTapDownload">
+                <image class="pt-top-ic" :src="dlState.status === 'cached' ? ic.downloadOn : ic.download" :width="18" :height="18" @click="onTapDownload"></image>
+              </div>
+              <div class="pt-icon-btn" :style="themeStyles.pill" @click="onOpenInSystemPlayer">
+                <image class="pt-top-ic" :src="ic.sysPlay" :width="18" :height="18" @click="onOpenInSystemPlayer"></image>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 竖屏全屏态独立叠加层（弹幕置顶 + 字幕 + 悬浮进度条/退出全屏置底，必须在三列之后） -->
+      <div
+        v-if="ui.side && holeVisible && (dmUiVisible || ccOverlayVisible || popupBarVisible)"
+        class="pt-video-ov"
+        :style="ptFullOvStyle"
+        @click="onVideoTap"
+        @touchstart="onVideoTS"
+        @touchmove="onVideoTM"
+        @touchend="onVideoTE"
+        @touchcancel="onVideoTC"
+      >
+        <div v-if="dmUiVisible" class="pt-dm-layer" :style="ptDmLayerStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+          <div v-for="lane in dm.uiLanes" :key="'ptfdm' + lane.idx" class="dm-lane" :style="lane.style">
+            <text
+              v-for="it in lane.items"
+              :key="'ptfdmi' + it.idStr"
+              :class="dmItemClass"
+              :style="it.style"
+            >{{ it.content }}</text>
+          </div>
+        </div>
+        <div class="pt-ov-spacer" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC"></div>
+        <div v-if="ccOverlayVisible" class="pt-cc-overlay" :style="ptCcOverlayStyle" @click="onVideoTap">
+          <text class="cc-text">{{ subtitleText }}</text>
+        </div>
+        <div v-if="popupBarVisible" class="pt-poverlay-bar" :style="ptOverlayBarStyle">
+          <div class="pt-pob-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
+            <image class="pt-pob-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="16" :height="16" @click="onTogglePlay"></image>
+          </div>
+          <text class="pt-cb-time" :style="themeStyles.accentText">{{ playCurText }}</text>
+          <seekbar
+            class="cb-seek"
+            :style="ptOverlayTrackStyle"
+            :min="0"
+            :max="seekBarMax"
+            :step="1"
+            :value="seekBarValue"
+            :activeColor="seekActiveColor"
+            :backgroundColor="seekTrackColor"
+            :handleColor="seekHandleColor"
+            :handleInnerColor="seekActiveColor"
+            :trackSize="seekTrackPx"
+            :handleSize="seekHandlePx"
+            @changing="onSeekChanging"
+            @change="onSeekChange"
+          ></seekbar>
+          <text class="pt-cb-time">{{ playDurText }}</text>
+          <div class="pt-pob-fs" @click="onToggleFullscreen">
+            <text class="pt-pob-fs-t" @click="onToggleFullscreen">{{ ui.side ? '退出' : '全屏' }}</text>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <!-- 图文详情：中列正文（雾灰画布 + 居中阅读纸张卡；评论打开时平滑收窄与右侧 274px 评论侧栏并排） -->
     <div v-if="mode === 'article'" class="astage" :style="s2(articleStageStyle, themeStyles.page)">
       <scroller class="art-scroll" :style="articleStageStyle">
@@ -1536,7 +1940,7 @@
 
     <!-- 全屏态独立弹幕层：必须在 .pleft / .pmid / .pright 之后，让三列的 <video> 先把 main_surface 清成 alpha=0，
          再在其上绘制全屏宽度的滚动弹幕（避免被 .pright 的 pside-clear-v 擦除）。 -->
-    <div v-if="dmUiVisible && ui.side" class="dm-layer" :style="dmFullLayerStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+    <div v-if="dmUiVisible && ui.side && !isPortraitPlay" class="dm-layer" :style="dmFullLayerStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
       <div v-for="lane in dm.uiLanes" :key="'f-' + lane.idx" class="dm-lane" :style="lane.style">
         <text
           v-for="it in lane.items"
@@ -1729,18 +2133,88 @@ import icHome from '../../assets/icons/home.png';
 import icLikeLight from '../../assets/icons/like_light.png';
 import icLikeDark from '../../assets/icons/like_dark.png';
 import icLikeOn from '../../assets/icons/like_on.png';
+import icLikeOnCyan from '../../assets/icons/like_on_cyan.png';
+import icLikeOnViolet from '../../assets/icons/like_on_violet.png';
+import icLikeOnMint from '../../assets/icons/like_on_mint.png';
+import icLikeOnAmber from '../../assets/icons/like_on_amber.png';
+import icLikeOnSilver from '../../assets/icons/like_on_silver.png';
 import icCoinLight from '../../assets/icons/coin_light.png';
 import icCoinDark from '../../assets/icons/coin_dark.png';
 import icCoinOn from '../../assets/icons/coin_on.png';
+import icCoinOnCyan from '../../assets/icons/coin_on_cyan.png';
+import icCoinOnViolet from '../../assets/icons/coin_on_violet.png';
+import icCoinOnMint from '../../assets/icons/coin_on_mint.png';
+import icCoinOnAmber from '../../assets/icons/coin_on_amber.png';
+import icCoinOnSilver from '../../assets/icons/coin_on_silver.png';
 import icStarLight from '../../assets/icons/star_light.png';
 import icStarDark from '../../assets/icons/star_dark.png';
 import icStarOn from '../../assets/icons/star_on.png';
+import icStarOnCyan from '../../assets/icons/star_on_cyan.png';
+import icStarOnViolet from '../../assets/icons/star_on_violet.png';
+import icStarOnMint from '../../assets/icons/star_on_mint.png';
+import icStarOnAmber from '../../assets/icons/star_on_amber.png';
+import icStarOnSilver from '../../assets/icons/star_on_silver.png';
 import icComment from '../../assets/icons/comment.png';
 import icCommentOn from '../../assets/icons/comment_on.png';
+import icCommentOnCyan from '../../assets/icons/comment_on_cyan.png';
+import icCommentOnViolet from '../../assets/icons/comment_on_violet.png';
+import icCommentOnMint from '../../assets/icons/comment_on_mint.png';
+import icCommentOnAmber from '../../assets/icons/comment_on_amber.png';
+import icCommentOnSilver from '../../assets/icons/comment_on_silver.png';
 import icPlay from '../../assets/icons/play.png';
 import icPause from '../../assets/icons/pause.png';
 import icBackLight from '../../assets/icons/back_light.png';
 import icBackDark from '../../assets/icons/back_dark.png';
+import icSysPlay from '../../assets/icons/sys_play.png';
+import icDownload from '../../assets/icons/download.png';
+import icDownloadOnPink from '../../assets/icons/download_on_pink.png';
+import icDownloadOnCyan from '../../assets/icons/download_on_cyan.png';
+import icDownloadOnViolet from '../../assets/icons/download_on_violet.png';
+import icDownloadOnMint from '../../assets/icons/download_on_mint.png';
+import icDownloadOnAmber from '../../assets/icons/download_on_amber.png';
+import icDownloadOnSilver from '../../assets/icons/download_on_silver.png';
+import icRotateScreen from '../../assets/icons/rotate_screen.png';
+
+const LIKE_ON_ICONS = {
+  pink: icLikeOn,
+  cyan: icLikeOnCyan,
+  violet: icLikeOnViolet,
+  mint: icLikeOnMint,
+  amber: icLikeOnAmber,
+  silver: icLikeOnSilver
+};
+const COIN_ON_ICONS = {
+  pink: icCoinOn,
+  cyan: icCoinOnCyan,
+  violet: icCoinOnViolet,
+  mint: icCoinOnMint,
+  amber: icCoinOnAmber,
+  silver: icCoinOnSilver
+};
+const STAR_ON_ICONS = {
+  pink: icStarOn,
+  cyan: icStarOnCyan,
+  violet: icStarOnViolet,
+  mint: icStarOnMint,
+  amber: icStarOnAmber,
+  silver: icStarOnSilver
+};
+const COMMENT_ON_ICONS = {
+  pink: icCommentOn,
+  cyan: icCommentOnCyan,
+  violet: icCommentOnViolet,
+  mint: icCommentOnMint,
+  amber: icCommentOnAmber,
+  silver: icCommentOnSilver
+};
+const DOWNLOAD_ON_ICONS = {
+  pink: icDownloadOnPink,
+  cyan: icDownloadOnCyan,
+  violet: icDownloadOnViolet,
+  mint: icDownloadOnMint,
+  amber: icDownloadOnAmber,
+  silver: icDownloadOnSilver
+};
 import icLogoLight from '../../assets/icons/logo_light.png';
 import icLogoDark from '../../assets/icons/logo_dark.png';
 import icTabHome from '../../assets/icons/tab_home_light.png';
@@ -1857,8 +2331,7 @@ import {
   /* 【第二十三轮】退后台 / 回前台用「关掉再重开」而不是 setVideoRect：
    * 后者会重建管线，真机上表现为画面被压扁（详见 hideForBackground 注释）。 */
   reopenSession,
-  /* 【第十九轮】进/出全屏不再运行期改矩形，而是用新矩形重开一路流：
-   * caps 从第一帧就与矩形一致（运行时改尺寸在 X7 上不可靠，真机表现为画面被压扁）。 */
+  isPortraitVideo,
 } from '../../services/play_session.js';
 import * as player from '../../services/player.js';
 import {
@@ -1871,6 +2344,8 @@ import {
   nextOptionId,
   playerModeLabel,
   isSystemPlayer,
+  isAutoRotatePortrait,
+  autoRotatePortraitLabel,
   videoQualityLabel,
   liveQualityLabel
 } from '../../services/video_settings.js';
@@ -2227,6 +2702,9 @@ export default {
       act: { like: 0, coin: 0, fav: false, status: '', busy: false, likeCount: 0, coinCount: 0, favCount: 0 },
       favFolders: [],
       favStatus: '',
+      // 竖屏播放态：评论/简介抽屉开关与当前页签
+      ptCommentOpen: false,
+      ptTab: 'reply',
       // 可拖动进度条：拖动中的临时位置（null=未拖动，跟随播放）
       /* 版本号只有一个来源：services/updater.js 的 APP_VERSION（单测断言它等于
        * package.json 的 version）。模板里不再写死版本号 —— 以前写死过一次，
@@ -2681,6 +3159,9 @@ export default {
     isLivePlay() {
       return this.mode === 'play' && !!(this.play.session && this.play.session.live === true);
     },
+    isPortraitPlay() {
+      return this.mode === 'play' && !this.isLivePlay && !!(this.play.session && this.play.session.portrait === true);
+    },
     /* 【第二十二轮】本地文件：没有 aid/cid，评论 / 点赞 / 字幕 / 互动全都无从谈起。
      * 页面据此隐藏点赞三连、把右栏换成静态信息 —— 否则会留下能点但必然失败的入口。 */
     /* ---------- CC 字幕 / 互动视频 ---------- */
@@ -2827,6 +3308,71 @@ export default {
     },
     ccOverlayStyle() {
       return { width: this.midW + 'px', height: '20px' };
+    },
+    ptVideoOvStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      const vh = (this.L && this.L.num && this.L.num.pVideoH) ? this.L.num.pVideoH : 473;
+      const dx = Math.round((vh - pw) / 2);
+      const dy = Math.round((pw - vh) / 2);
+      return {
+        width: pw + 'px',
+        height: vh + 'px',
+        marginTop: '-' + pw + 'px',
+        transform: 'translate(' + dx + 'px, ' + dy + 'px) rotate(90deg)'
+      };
+    },
+    ptFullOvStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      const ph = (this.L && this.L.num && this.L.num.pH) ? this.L.num.pH : 960;
+      const dx = Math.round((ph - pw) / 2);
+      const dy = Math.round((pw - ph) / 2);
+      return {
+        width: pw + 'px',
+        height: ph + 'px',
+        marginLeft: '-' + ph + 'px',
+        transform: 'translate(' + dx + 'px, ' + dy + 'px) rotate(90deg)'
+      };
+    },
+    ptDmLayerStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      const vh = this.ui.side
+        ? ((this.L && this.L.num && this.L.num.pH) ? this.L.num.pH : 960)
+        : ((this.L && this.L.num && this.L.num.pVideoH) ? this.L.num.pVideoH : 473);
+      const reserve = (this.ccOverlayVisible ? 28 : 0) + (this.popupBarVisible ? 34 : 0);
+      const maxH = Math.max(40, vh - reserve);
+      const areaH = Math.min(maxH, this.dm.uiAreaH || 0);
+      return {
+        width: pw + 'px',
+        height: areaH + 'px'
+      };
+    },
+    ptCcOverlayStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      return { width: pw + 'px' };
+    },
+    ptOverlayBarStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      return { width: pw + 'px', height: '34px' };
+    },
+    ptOverlayTrackStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      const w = Math.max(60, pw - 8 - 27 - 34 - 34 - 39);
+      return { width: w + 'px' };
+    },
+    ptHoleLayout() {
+      const vh = (this.L && this.L.num && this.L.num.pVideoH) ? this.L.num.pVideoH : 473;
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      const vx = (this.L && this.L.num && this.L.num.pVideoX) ? this.L.num.pVideoX : 431;
+      return videoHoleLayout(vh, pw, this.videoScale, {
+        uiSide: this.ui.side === true,
+        panX: this.videoPanX,
+        panY: this.videoPanY,
+        midX: vx,
+        viewportW: this.L.num.width
+      });
+    },
+    ptPreviewReplies() {
+      return (this.replies || []).slice(0, 6);
     },
     overlayBarStyle() {
       return { width: this.midW + 'px', height: '34px' };
@@ -3057,7 +3603,7 @@ export default {
     },
     dlHeadBtnText() {
       if (this.dlState.status === 'cached') return '已缓存';
-      return '缓存视频';
+      return '缓存';
     },
     dlProgressVisible() {
       return this.dlState.status === 'downloading' || this.dlState.status === 'error';
@@ -3237,20 +3783,25 @@ export default {
     },
     // 图标表（深色 OLED 与影院纯黑统一使用亮色线框图标，激活态保持品牌色）
     ic() {
+      const tid = this.themeId;
       return {
         home: icHome,
         like: icLikeDark,
-        likeOn: icLikeOn,
+        likeOn: LIKE_ON_ICONS[tid] || icLikeOn,
         coin: icCoinDark,
-        coinOn: icCoinOn,
+        coinOn: COIN_ON_ICONS[tid] || icCoinOn,
         star: icStarDark,
-        starOn: icStarOn,
+        starOn: STAR_ON_ICONS[tid] || icStarOn,
         comment: icComment,
-        commentOn: icCommentOn,
+        commentOn: COMMENT_ON_ICONS[tid] || icCommentOn,
         play: icPlay,
         pause: icPause,
         back: icBackDark,
-        logo: icLogoDark
+        logo: icLogoDark,
+        sysPlay: icSysPlay,
+        download: icDownload,
+        downloadOn: DOWNLOAD_ON_ICONS[tid] || icDownloadOnPink,
+        rotateScreen: icRotateScreen
       };
     },
     // 图标栏底部小屏显：图文态显示「图文」，播放态显示进度。
@@ -4678,6 +5229,8 @@ export default {
       this.replyOpen = { root: 0, items: [], shown: 0, page: 1, noMore: false, loading: false };
       // 换片即重置右栏与互动态（避免上一条的点赞数/收藏夹残留）
       this.favOverlay = false;
+      this.ptCommentOpen = false;
+      this.ptTab = 'reply';
       this.act = { like: 0, coin: 0, fav: false, status: '', busy: false, likeCount: 0, coinCount: 0, favCount: 0 };
       this.favFolders = [];
       this.favStatus = '';
@@ -5116,12 +5669,20 @@ export default {
         this._dmLastTickKey = '';
         return;
       }
+      const isPt = this.isPortraitPlay === true;
       const isFull = this.ui.side === true;
       const dmMode = this.dm.mode;
-      const dmWidth = isFull ? this.L.num.width : this.midW;
+      const dmWidth = isPt
+        ? ((this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266)
+        : (isFull ? this.L.num.width : this.midW);
+      const dmHeight = isPt
+        ? (isFull
+          ? ((this.L && this.L.num && this.L.num.pH) ? this.L.num.pH : 960)
+          : ((this.L && this.L.num && this.L.num.pVideoH) ? this.L.num.pVideoH : 473))
+        : this.bands.video;
       const pos = Math.round(this.dmSmoothPos());
       const tickKey = pos + '|' + dmMode + '|' + this.dm.size + '|' +
-        this.dm.list.length + '|' + dmWidth + '|' + this.bands.video + '|' + (isFull ? 1 : 0);
+        this.dm.list.length + '|' + dmWidth + '|' + dmHeight + '|' + (isFull ? 1 : 0) + '|' + (isPt ? 1 : 0);
       if (this._dmLastTickKey === tickKey) return;
       this._dmLastTickKey = tickKey;
 
@@ -5133,8 +5694,8 @@ export default {
           dmMode: dmMode,
           fontPx: this.dmFontPx(),
           width: dmWidth,
-          height: this.bands.video,
-          screenW: this.screenW || 960
+          height: dmHeight,
+          screenW: isPt ? dmWidth : (this.screenW || 960)
         },
         this._dmLaneState
       );
@@ -5832,6 +6393,23 @@ export default {
       const s = this.play.session;
       if (!s || this.mode !== 'play') return null;
       const p = await ensureProfile();
+      if (s.portrait === true) {
+        const areaPt = this.ui.side === true
+          ? { x: 0, y: 0, width: p.logical.width, height: p.logical.height }
+          : {
+            x: p.portraitVideoArea.x,
+            y: p.portraitVideoArea.y,
+            width: p.portraitVideoArea.width,
+            height: p.portraitVideoArea.height
+          };
+        const boxPt = scaleVideoBox(areaPt, this.videoScale, {
+          full: this.ui.side === true,
+          panX: this.videoPanX,
+          panY: this.videoPanY
+        });
+        const rPt = playVideoRectsFor(s.width || 720, s.height || 1280, p, false, boxPt, true);
+        return { physical: rPt.physical, cropX: 0, cropY: 0 };
+      }
       const b = this.bands;
       /* 【第二十八轮】普通态只有一种盒子：中列宽 × 中列总高。
        * 沉浸态（ui.side）只把这张盒子换成整屏，尺寸不变 —— 几何恒定
@@ -7368,10 +7946,11 @@ export default {
     },
     _clampFullPan(panX, panY, scale) {
       const s = this.play && this.play.session;
-      const vw = (s && s.width) || 640;
-      const vh = (s && s.height) || 360;
+      const isPt = this.isPortraitPlay === true;
+      const vw = (s && (isPt ? s.height : s.width)) || (isPt ? 1280 : 640);
+      const vh = (s && (isPt ? s.width : s.height)) || (isPt ? 720 : 360);
       const vpW = this.L.num.width;
-      const boxH = this.bands.video;
+      const boxH = isPt ? this.L.num.height : this.bands.video;
       const fit = fitLogicalRect(vw, vh, { width: vpW, height: boxH });
       return clampVideoPan(panX, panY, {
         full: true,
@@ -7453,7 +8032,7 @@ export default {
           { x: this._pinch.startPanX, y: this._pinch.startPanY },
           this._pinch.startScale,
           next,
-          { x: this.L.num.width / 2, y: this.bands.video / 2 }
+          { x: this.L.num.width / 2, y: (this.isPortraitPlay ? this.L.num.height : this.bands.video) / 2 }
         );
         const clamped = this._clampFullPan(rawPan.x, rawPan.y, next);
         nextPanX = clamped.x;
@@ -9460,6 +10039,64 @@ export default {
       });
       await saveVideoSettings(this.videoSettings);
       logWarn('[bili] liveQuality → ' + this.videoSettings.liveQuality);
+    },
+    async onToggleAutoRotatePortrait() {
+      const next = !isAutoRotatePortrait(this.videoSettings);
+      this.videoSettings = Object.assign({}, this.videoSettings, {
+        autoRotatePortrait: next
+      });
+      await saveVideoSettings(this.videoSettings);
+      logWarn('[bili] autoRotatePortrait → ' + next);
+    },
+    autoRotatePortraitText() {
+      return autoRotatePortraitLabel(this.videoSettings);
+    },
+    openPtComments(tab) {
+      this.ptTab = tab || 'reply';
+      this.ptCommentOpen = true;
+    },
+    closePtComments() {
+      this.ptCommentOpen = false;
+      this.replyDetail = null;
+    },
+    async onTogglePortraitMode() {
+      const s = this.play.session;
+      if (!s || s.live || !s.openArgs) return;
+      const myGen = this.gen;
+      const nextPortrait = !s.portrait;
+      const posMs = Math.max(0, Math.floor(this.play.positionMs || 0));
+      const wasPaused = this.play.state === 'paused';
+      const p = await ensureProfile();
+      if (this.gen !== myGen) return;
+      this.ptCommentOpen = false;
+      this.ui.side = false;
+      this.ui.chrome = false;
+      this.videoScale = 1;
+      this.videoPanX = 0;
+      this.videoPanY = 0;
+      this.clearPinchState();
+      this.play.session = Object.assign({}, s, { portrait: nextPortrait });
+      const rectRes = await this.buildVideoRect();
+      if (this.gen !== myGen) return;
+      const rect = rectRes ? rectRes.physical : s.rectPhysical;
+      const transpose = nextPortrait ? 0 : p.transpose;
+      this.play.note = nextPortrait ? '切换竖屏中…' : '切换横屏中…';
+      this.stopPoll();
+      const r = await reopenSession(this.makeCtx(myGen), this.play.session, posMs, rect, { transpose: transpose });
+      if (this.gen !== myGen) return;
+      if (!r || !r.ok) {
+        this.play.note = (r && r.message) || '切换方向失败';
+        return;
+      }
+      this._rectKey = rect ? (rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height) : '';
+      this._dmLastTickKey = '';
+      if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
+      this.play.state = wasPaused ? 'paused' : 'playing';
+      this.play.note = '';
+      if (wasPaused) {
+        try { await player.pause(); } catch (_) {}
+      }
+      this.startPoll(myGen);
     },
     // 模板不能直接调模块函数 → 方法转发（两个 label）
     // 名字刻意与导入的 videoQualityLabel 等不同：方法内直接调同名导入虽然也能解析到

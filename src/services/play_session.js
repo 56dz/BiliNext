@@ -17,9 +17,16 @@ import { deriveMixinKey } from './bili/wbi.js';
 import { ensureProfile, playVideoRectsFor } from './device_profile.js';
 /* 中列的「顶部悬浮条 / 视频洞 / 字幕带 / 控制条」分段几何（与页面同源）。 */
 import { bandBox, videoReserve } from './play_chrome.js';
-import { dashLadderFor, videoFpsCapFor, liveFpsCapFor, liveQnFor, pixelBudgetFor } from './video_settings.js';
+import { dashLadderFor, videoFpsCapFor, liveFpsCapFor, liveQnFor, pixelBudgetFor, isAutoRotatePortrait } from './video_settings.js';
 
 export const SEEK_STEP_MS = 20000;
+
+/* 竖屏稿件判定：高严格大于宽（view/playurl 已按 dimension.rotate 归一化）。 */
+export function isPortraitVideo(width, height) {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  return w > 0 && h > 0 && h > w;
+}
 
 /* ================= native 数值字段归一化（P0-1 防御性修复） =================
  *
@@ -629,36 +636,37 @@ export async function openVideo(ctx, item) {
    * 重新居中（physical y 差 30 像素）。这种「尺寸不变、只平移」的 SET_RECT 在
    * native 走 overlay 快路径（session.c 的 size_same 分支），毫秒级、不重建管线。
    * 必须与页面 buildVideoRect 里的 area 逐像素同源，否则开关侧栏后画面会跳。 */
-  const areaBox = band.full
-    ? { x: 0, y: 0, width: profile.logical.width, height: colH }
-    : {
-      x: profile.videoArea.x,
-      y: profile.videoArea.y,
-      width: profile.videoArea.width,
-      height: colH
-    };
-  rectBox = bandBox(areaBox, { top: band.top, cc: reserveBottom, bar: 0 });
-  /* 【第二十五轮：绿幕修复】重新做 fit —— 矩形 = 画面本身。
-   *
-   * 上一轮把信箱交给 native 的 `videoscale add-borders=true`，想省掉 JS 的
-   * fit；但 add-borders 补的边是 YUV 全 0（绿），竖屏稿件要补 150px，真机上
-   * 就是左右两片绿幕。现在改回在 JS 里算 fit，plane 只覆盖画面，黑洞由 UI 层
-   * 提供（hole 之外的 fb 黑），没有边可补。
-   *
-   * 比例仍然不会"变扁"：矩形只由 bands（几何）和片源尺寸决定，而这两个在
-   * 播放期间都是恒定的；caps 与 render-rectangle 从第一帧就一致。 */
-  /* fit 到画面本身（plane 不许有边可补，否则 add-borders 会补出绿幕）。
-   * 全屏不再走 cover 路径，cropX/cropY 恒 0。 */
-  const rects = playVideoRectsFor(rs.width, rs.height, profile, rs.live === true, rectBox);
+  const portrait = rs.live !== true && (
+    (item && item.forcePortrait === true) ||
+    (!(item && item.forcePortrait === false) &&
+      isAutoRotatePortrait(ctx.videoSettings) &&
+      isPortraitVideo(rs.width, rs.height))
+  );
+  const areaBox = portrait
+    ? (band.full
+      ? { x: 0, y: 0, width: profile.logical.width, height: profile.logical.height }
+      : {
+        x: profile.portraitVideoArea.x,
+        y: profile.portraitVideoArea.y,
+        width: profile.portraitVideoArea.width,
+        height: profile.portraitVideoArea.height
+      })
+    : (band.full
+      ? { x: 0, y: 0, width: profile.logical.width, height: colH }
+      : {
+        x: profile.videoArea.x,
+        y: profile.videoArea.y,
+        width: profile.videoArea.width,
+        height: colH
+      });
+  rectBox = portrait
+    ? areaBox
+    : bandBox(areaBox, { top: band.top, cc: reserveBottom, bar: 0 });
+  const rects = playVideoRectsFor(rs.width, rs.height, profile, rs.live === true, rectBox, portrait);
   const cropX = 0;
   const cropY = 0;
-  /* 帧率上限（0 = 不限）：native 侧在 mppvideodec 之后插 videorate max-rate=N。
-   * 为什么必须有这道闸：部分稿件服务端**只给 60fps 档**（例如 1080P60），
-   * 光靠「请求 30fps 档」会直接落空；videorate 只做上限不插帧，低帧率内容直通。 */
   const fpsCap = rs.live ? liveFpsCapFor(ctx.videoSettings) : videoFpsCapFor(ctx.videoSettings);
   const startMs = Math.max(0, Math.floor(Number(item && item.startMs) || 0));
-  /* 【第十九轮】重开（进/出全屏）要原样复用这份参数：URL / 音轨 / fps 上限 /
-   * 设备参数都不变，只有矩形和起点变。存进 session，reopenSession 直接拿。 */
   const openArgs = {
     input: rs.url,
     input2: rs.audioUrl || '', // DASH 音频轨第二输入（空 = durl 回退 / 直播单流路径）
@@ -666,7 +674,7 @@ export async function openVideo(ctx, item) {
     durationMs: rs.durationMs, // 直播 = 0（时长未知）
     fps: fpsCap > 0 ? Math.min(rs.fps || HTML5_FPS, fpsCap) : (rs.fps || HTML5_FPS),
     audio: true,
-    transpose: profile.transpose,
+    transpose: portrait ? 0 : profile.transpose,
     rect: rects.physical,
     /* 【X7 Pro 适配】native 不再写死 107 / 76：
      * panelOffset = 逻辑带在 480 宽面板里的起始列；
@@ -743,6 +751,7 @@ export async function openVideo(ctx, item) {
       /* 切换 CC 字幕时按当前稿件宽高重算矩形（不必重新取流） */
       width: rs.width,
       height: rs.height,
+      portrait: portrait,
       nodeTitle: rs.nodeTitle || '',
       edgeId: rs.edgeId || 0,
       /* 【分P / 合集】右栏的两个页签与列表全靠这两份数据：
@@ -786,11 +795,11 @@ export async function openVideo(ctx, item) {
  *
  * → {ok:true, rect, outWidth, outHeight} | {ok:false, code?, message}
  */
-export async function reopenSession(ctx, session, startMs, rect) {
+export async function reopenSession(ctx, session, startMs, rect, extraArgs) {
   if (!session || !session.openArgs) {
     return { ok: false, message: '会话缺少重开参数' };
   }
-  const args = Object.assign({}, session.openArgs, {
+  const args = Object.assign({}, session.openArgs, extraArgs || {}, {
     rect: rect || session.openArgs.rect,
     startMs: Math.max(0, Math.floor(Number(startMs) || 0))
   });
@@ -810,9 +819,11 @@ export async function reopenSession(ctx, session, startMs, rect) {
       message: (res && (res.code + ': ' + res.error)) || '重开失败'
     };
   }
-  /* 会话里的 rectPhysical 必须跟着换：键盘避让/字幕开关恢复矩形时用的是它，
-   * 不更新就会把画面恢复成旧布局。 */
+  /* 会话里的 rectPhysical 与 openArgs.transpose 必须跟着换：键盘避让/字幕开关恢复矩形时用的是它。 */
   session.rectPhysical = args.rect;
+  if (extraArgs && typeof extraArgs.transpose === 'number') {
+    session.openArgs = Object.assign({}, session.openArgs, { transpose: extraArgs.transpose });
+  }
   return {
     ok: true,
     rect: args.rect,

@@ -309,7 +309,8 @@ export function buildProfile(input) {
     /* 【PR #5】控制条是否浮在画面上，见 play_session.js 的 reserveBottom。 */
     barOverlay: preset.barOverlay !== false,
     videoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: layout.play.videoH },
-    liveVideoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: height }
+    liveVideoArea: { x: layout.play.left, y: 0, width: layout.play.videoW, height: height },
+    portraitVideoArea: { x: layout.portraitPlay.videoX, y: 0, width: layout.portraitPlay.videoH, height: height }
   };
 }
 
@@ -327,16 +328,18 @@ export function buildProfile(input) {
  * （x=208 起、457x253）完全不同；以前 probe 借首页的 area 算，画面自然
  * 偏出洞外、还小一圈。现在两边都用各自的洞，矩形与洞严格同源。
  */
-export function playVideoRectsFor(videoWidth, videoHeight, profile, live, box) {
+export function playVideoRectsFor(videoWidth, videoHeight, profile, live, box, portraitRotated) {
   const p = profile || buildProfile({});
-  const area = box || (live ? p.liveVideoArea : p.videoArea);
+  const area = box || (portraitRotated ? p.portraitVideoArea : (live ? p.liveVideoArea : p.videoArea));
   const fitBox = {
     x: Math.round(area.x),
     y: Math.round(area.y),
     width: Math.round(area.width),
     height: Math.round(area.height)
   };
-  const fit = fitLogicalRect(videoWidth, videoHeight, { width: fitBox.width, height: fitBox.height });
+  const fitW = portraitRotated ? videoHeight : videoWidth;
+  const fitH = portraitRotated ? videoWidth : videoHeight;
+  const fit = fitLogicalRect(fitW, fitH, { width: fitBox.width, height: fitBox.height });
   const logical = {
     x: fitBox.x + fit.x,
     y: fitBox.y + fit.y,
