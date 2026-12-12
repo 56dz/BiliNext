@@ -2955,7 +2955,7 @@ async function main() {
     assert.strictEqual(r.session.desc, '总简介', '简介必须来自本次 view，不能沿用上一集');
   });
   test('play_session: 竖屏稿件(1080x1920) → 物理竖柱 rect（不拉伸成横屏）', async () => {
-    const w = fakePlayDeps();
+    const w = fakePlayDeps({ videoSettings: { version: 2, autoRotatePortrait: false } });
     w.client.fetchView = async () => ({ ok: true, cid: 999, duration: 30, title: '竖屏', width: 1080, height: 1920 });
     const r = await openVideo(w, { kind: 'video', bvid: 'BV1ZCeb6NEyM', cid: 1, durationSec: 1, title: '' });
     assert.strictEqual(r.ok, true, r.message);
@@ -8246,15 +8246,16 @@ async function main() {
     assert.ok(lessSrc.indexOf('.pdl-btn {') > 0 && lessSrc.indexOf('.pdl-fill {') > 0, 'base.less 必须定义进度条样式');
   });
 
-  test('video_settings: autoRotatePortrait 开关默认关闭、归一化与文案', () => {
-    assert.strictEqual(vsMod.DEFAULT_VIDEO_SETTINGS.autoRotatePortrait, false);
-    assert.strictEqual(vsMod.isAutoRotatePortrait(vsMod.DEFAULT_VIDEO_SETTINGS), false);
-    assert.strictEqual(vsMod.autoRotatePortraitLabel(vsMod.DEFAULT_VIDEO_SETTINGS), '关闭');
-    const on = vsMod.normalizeVideoSettings({ version: 2, autoRotatePortrait: true });
-    assert.strictEqual(on.autoRotatePortrait, true);
-    assert.strictEqual(vsMod.isAutoRotatePortrait(on), true);
-    assert.strictEqual(vsMod.autoRotatePortraitLabel(on), '开启');
-    assert.strictEqual(vsMod.normalizeVideoSettings({ version: 2, autoRotatePortrait: 'yes' }).autoRotatePortrait, false);
+  test('video_settings: autoRotatePortrait 开关默认开启、归一化与文案', () => {
+    assert.strictEqual(vsMod.DEFAULT_VIDEO_SETTINGS.autoRotatePortrait, true);
+    assert.strictEqual(vsMod.isAutoRotatePortrait(vsMod.DEFAULT_VIDEO_SETTINGS), true);
+    assert.strictEqual(vsMod.autoRotatePortraitLabel(vsMod.DEFAULT_VIDEO_SETTINGS), '开启');
+    const off = vsMod.normalizeVideoSettings({ version: 2, autoRotatePortrait: false });
+    assert.strictEqual(off.autoRotatePortrait, false);
+    assert.strictEqual(vsMod.isAutoRotatePortrait(off), false);
+    assert.strictEqual(vsMod.autoRotatePortraitLabel(off), '关闭');
+    assert.strictEqual(vsMod.normalizeVideoSettings({ version: 2 }).autoRotatePortrait, true);
+    assert.strictEqual(vsMod.normalizeVideoSettings({ version: 2, autoRotatePortrait: 'yes' }).autoRotatePortrait, true);
   });
 
   test('layout + device_profile: 竖屏 Story 三分区守恒与 9:16 旋转物理矩形对齐', async () => {
