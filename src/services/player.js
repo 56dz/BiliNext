@@ -394,6 +394,35 @@ export async function setVideoRect(x, y, w, h) {
   ]);
 }
 
+/* 【3.6.6】双指缩放专用：只改 dest 矩形 + 每帧源裁剪（GstVideoCropMeta），
+ * 不动 buffer / caps / 管线，无 seek、无黑屏。老 native 返回 PLAYER_UNSUPPORTED 时调用方回落 setVideoRect。 */
+export async function setVideoZoom(x, y, w, h) {
+  await getPlayerModule();
+  return callOptional('setZoom', [
+    Math.round(Number(x) || 0),
+    Math.round(Number(y) || 0),
+    Math.round(Number(w) || 0),
+    Math.round(Number(h) || 0)
+  ]);
+}
+
+/* 【3.6.7】可见带：UI 真正占用的那一条（带内物理坐标，native 加 panelOffset）。 */
+export async function setVideoZoomView(x, y, w, h) {
+  await getPlayerModule();
+  return callOptional('setZoomView', [
+    Math.round(Number(x) || 0),
+    Math.round(Number(y) || 0),
+    Math.round(Number(w) || 0),
+    Math.round(Number(h) || 0)
+  ]);
+}
+
+/* 【3.6.8】上一次缩放实际路径诊断（path 1=正常 / 2=仅缩放 / 3=未生效）。 */
+export async function zoomStat() {
+  await getPlayerModule();
+  return callOptional('zoomStat', []);
+}
+
 /* ---------------- 【3.5.14 弹幕】----------------
  *
  * 为什么弹幕要走 native：视频是 kmssink 直送 DRM 平面，`Esmart1-win0` 的

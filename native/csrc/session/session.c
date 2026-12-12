@@ -304,6 +304,15 @@ typedef struct {
     int vcrop_b;
     int panel_w;
     int panel_h;
+    /* 【3.6.6】无感双指缩放：buffer 尺寸、单 64 位原子裁剪坐标（防多线程撕裂）、可见带 */
+    int buf_w;
+    int buf_h;
+    _Atomic int zoom_meta_on;
+    _Atomic uint64_t zoom_crop_packed;
+    int zv_x;
+    int zv_y;
+    int zv_w;
+    int zv_h;
     /*
      * 平面是否被 SET_RECT 主动隐藏（键盘避让期间 1x1）。
      * check_plane() 必须据此跳过巡检：隐藏时 kmssink 把平面缩成 1x1，
@@ -415,6 +424,7 @@ typedef struct {
     pb2_open_req_t *req;
     int rotate;
     char rect[64];
+    char zoom_rect[64];
     int use_wayland;
     void *wl_display;
     void *wl_surface;
@@ -1467,6 +1477,378 @@ static int overlay_apply_rect(void) {
     return fn(g_w.vsink_el, x, y, w, h) ? 1 : 0;
 }
 
+/* ---------------------------------------------------------------------------
+ * ============ 【3.6.6】无感双指缩放：GstVideoCropMeta ============
+ * --------------------------------------------------------------------------- */
+typedef void *(*pb2_buf_make_writable_fn)(void *buf);
+typedef void *(*pb2_get_crop_meta_fn)(void *buf);
+typedef void *(*pb2_add_crop_meta_fn)(void *buf);
+typedef int (*pb2_remove_meta_fn)(void *buf, void *meta);
+
+typedef struct {
+    int flags;
+    const void *info;
+} pb2_meta_hdr_t;
+
+typedef struct {
+    pb2_meta_hdr_t hdr;
+    unsigned int x;
+    unsigned int y;
+    unsigned int w;
+    unsigned int h;
+} pb2_crop_meta_t;
+
+_Static_assert(sizeof(pb2_meta_hdr_t) == sizeof(void *) * 2,
+               "GstMeta header layout changed (flags + padding + info)");
+_Static_assert(sizeof(pb2_crop_meta_t) == sizeof(void *) * 2 + 16,
+               "GstVideoCropMeta layout changed (x,y,w,h)");
+
+typedef struct {
+    int type;
+    int flags;
+    void *data;
+} pb2_probe_info_t;
+
+static pb2_buf_make_writable_fn g_buf_make_writable = NULL;
+static pb2_get_crop_meta_fn g_get_crop_meta = NULL;
+static pb2_add_crop_meta_fn g_add_crop_meta = NULL;
+static pb2_remove_meta_fn g_remove_meta = NULL;
+static int g_crop_meta_probed = 0;
+
+static inline uint64_t pack_zoom_crop(int cx, int cy, int cw, int ch) {
+    return ((uint64_t)(uint16_t)cx)
+         | ((uint64_t)(uint16_t)cy << 16)
+         | ((uint64_t)(uint16_t)cw << 32)
+         | ((uint64_t)(uint16_t)ch << 48);
+}
+
+static inline void unpack_zoom_crop(uint64_t v, int *cx, int *cy, int *cw, int *ch) {
+    *cx = (int)(uint16_t)(v & 0xFFFFu);
+    *cy = (int)(uint16_t)((v >> 16) & 0xFFFFu);
+    *cw = (int)(uint16_t)((v >> 32) & 0xFFFFu);
+    *ch = (int)(uint16_t)((v >> 48) & 0xFFFFu);
+}
+
+static void *pb2_dl_gstvideo(void) {
+    static void *cached = NULL;
+    static int tried = 0;
+    static const char *names[] = {
+        "libgstvideo-1.0.so.0",
+        "libgstvideo-1.0.so",
+        "/usr/lib/libgstvideo-1.0.so.0",
+        "/usr/lib64/libgstvideo-1.0.so.0",
+        "/lib/libgstvideo-1.0.so.0",
+        "/usr/local/lib/libgstvideo-1.0.so.0",
+        "/usr/lib/gstreamer-1.0/libgstvideo-1.0.so.0",
+        NULL
+    };
+    int i;
+    if (tried) return cached;
+    tried = 1;
+    for (i = 0; names[i]; i++) {
+        void *h = dlopen(names[i], RTLD_LAZY | RTLD_GLOBAL);
+        if (h) {
+            cached = h;
+            if (i > 0) pb2_logf("libgstvideo loaded from %s", names[i]);
+            break;
+        }
+    }
+    if (!cached) pb2_logf("libgstvideo NOT FOUND (tried soname + 6 abs paths)");
+    return cached;
+}
+
+static void pb2_crop_meta_probe(void) {
+    void *hg, *hv;
+    if (g_crop_meta_probed) return;
+    g_crop_meta_probed = 1;
+    hg = dlopen("libgstreamer-1.0.so.0", RTLD_LAZY | RTLD_GLOBAL);
+    if (!hg) hg = dlopen("libgstreamer-1.0.so", RTLD_LAZY | RTLD_GLOBAL);
+    hv = pb2_dl_gstvideo();
+    if (hg) {
+        g_buf_make_writable =
+            (pb2_buf_make_writable_fn)dlsym(hg, "gst_buffer_make_writable");
+        g_remove_meta = (pb2_remove_meta_fn)dlsym(hg, "gst_buffer_remove_meta");
+    }
+    if (hv) {
+        g_get_crop_meta = (pb2_get_crop_meta_fn)dlsym(hv, "gst_buffer_get_video_crop_meta");
+        g_add_crop_meta = (pb2_add_crop_meta_fn)dlsym(hv, "gst_buffer_add_video_crop_meta");
+    }
+    if (!g_buf_make_writable) {
+        g_buf_make_writable = (pb2_buf_make_writable_fn)
+            dlsym(RTLD_DEFAULT, "gst_buffer_make_writable");
+    }
+    if (!g_remove_meta) {
+        g_remove_meta = (pb2_remove_meta_fn)dlsym(RTLD_DEFAULT, "gst_buffer_remove_meta");
+    }
+    if (!g_get_crop_meta) {
+        g_get_crop_meta = (pb2_get_crop_meta_fn)
+            dlsym(RTLD_DEFAULT, "gst_buffer_get_video_crop_meta");
+    }
+    if (!g_add_crop_meta) {
+        g_add_crop_meta = (pb2_add_crop_meta_fn)
+            dlsym(RTLD_DEFAULT, "gst_buffer_add_video_crop_meta");
+    }
+    pb2_logf("crop meta api: writable=%d get=%d add=%d remove=%d (sizeof meta=%d)",
+             g_buf_make_writable != NULL, g_get_crop_meta != NULL,
+             g_add_crop_meta != NULL, g_remove_meta != NULL,
+             (int)sizeof(pb2_crop_meta_t));
+}
+
+static int pb2_crop_meta_ready(void) {
+    pb2_crop_meta_probe();
+    return (g_buf_make_writable && g_get_crop_meta && g_add_crop_meta && g_remove_meta);
+}
+
+static int overlay_apply_rect_str(const char *rect) {
+    pb2_overlay_set_rect_fn fn = pb2_overlay_fn();
+    int x = 0, y = 0, w = 0, h = 0;
+    if (!fn) return 0;
+    if (!g_w.vsink_el) return 0;
+    if (sscanf(rect, "<%d,%d,%d,%d>", &x, &y, &w, &h) != 4) return 0;
+    if (w < 2 || h < 2) return 0;
+    return fn(g_w.vsink_el, x, y, w, h) ? 1 : 0;
+}
+
+static int zoom_buf_size(int *bw, int *bh) {
+    GstPad *pad;
+    GstCaps *caps;
+    GstStructure *st;
+    int w = 0, h = 0;
+    if (g_w.buf_w > 1 && g_w.buf_h > 1) {
+        *bw = g_w.buf_w;
+        *bh = g_w.buf_h;
+        return 1;
+    }
+    if (!g_w.vsink_el) return 0;
+    pad = gst_element_get_static_pad(g_w.vsink_el, "sink");
+    if (!pad) return 0;
+    caps = gst_pad_get_current_caps(pad);
+    if (caps) {
+        st = gst_caps_get_structure(caps, 0);
+        if (st) {
+            gst_structure_get_int(st, "width", &w);
+            gst_structure_get_int(st, "height", &h);
+        }
+        gst_caps_unref(caps);
+    }
+    gst_object_unref(pad);
+    if (w > 1 && h > 1) {
+        g_w.buf_w = w;
+        g_w.buf_h = h;
+        *bw = w;
+        *bh = h;
+        pb2_logf("zoom: buffer size from sink caps = %dx%d", w, h);
+        return 1;
+    }
+    return 0;
+}
+
+static int on_zoom_crop(GstPad *pad, GstPadProbeInfo *info, void *ud) {
+    void *buf;
+    void *wb;
+    pb2_crop_meta_t *m;
+    uint64_t packed;
+    int cx, cy, cw, ch;
+    (void)pad;
+    (void)ud;
+    if (!atomic_load_explicit(&g_w.zoom_meta_on, memory_order_acquire)) return GST_PAD_PROBE_OK;
+    if (!g_buf_make_writable || !g_get_crop_meta || !g_add_crop_meta || !g_remove_meta) {
+        return GST_PAD_PROBE_OK;
+    }
+    buf = gst_pad_probe_info_get_buffer(info);
+    if (!buf) return GST_PAD_PROBE_OK;
+    packed = atomic_load_explicit(&g_w.zoom_crop_packed, memory_order_acquire);
+    unpack_zoom_crop(packed, &cx, &cy, &cw, &ch);
+    if (cw < 2 || ch < 2) {
+        m = (pb2_crop_meta_t *)g_get_crop_meta(buf);
+        if (!m) return GST_PAD_PROBE_OK;
+        wb = g_buf_make_writable(buf);
+        if (!wb) return GST_PAD_PROBE_OK;
+        if (wb != buf) {
+            ((pb2_probe_info_t *)info)->data = wb;
+            buf = wb;
+            m = (pb2_crop_meta_t *)g_get_crop_meta(buf);
+            if (!m) return GST_PAD_PROBE_OK;
+        }
+        g_remove_meta(buf, (void *)m);
+        return GST_PAD_PROBE_OK;
+    }
+    wb = g_buf_make_writable(buf);
+    if (!wb) return GST_PAD_PROBE_OK;
+    if (wb != buf) {
+        ((pb2_probe_info_t *)info)->data = wb;
+        buf = wb;
+    }
+    m = (pb2_crop_meta_t *)g_get_crop_meta(buf);
+    if (!m) m = (pb2_crop_meta_t *)g_add_crop_meta(buf);
+    if (!m) return GST_PAD_PROBE_OK;
+    m->x = (unsigned int)cx;
+    m->y = (unsigned int)cy;
+    m->w = (unsigned int)cw;
+    m->h = (unsigned int)ch;
+    return GST_PAD_PROBE_OK;
+}
+
+static int g_zoom_path = 0;
+static int g_zoom_err = 0;
+static int g_zoom_bw = 0;
+static int g_zoom_bh = 0;
+
+static void compute_zoom_view(int rx, int ry, int rw, int rh,
+                              int *dx, int *dy, int *dw, int *dh,
+                              int *cx, int *cy, int *cw, int *ch) {
+    int pw = (g_w.panel_w > 16) ? g_w.panel_w : 480;
+    int ph = (g_w.panel_h > 16) ? g_w.panel_h : 960;
+    int bw = (g_w.buf_w > 1) ? g_w.buf_w : 2;
+    int bh = (g_w.buf_h > 1) ? g_w.buf_h : 2;
+    int swap_axes = (g_w.sw_scale == 1 || g_w.sw_scale == 3) &&
+                    (g_w.rotate == 90 || g_w.rotate == 270);
+    int vx0, vy0, vx1, vy1;
+    int x0, y0, x1, y1;
+    long long l, t, w, h;
+
+    if (rw < 2) rw = 2;
+    if (rh < 2) rh = 2;
+    vx0 = 0;
+    vy0 = 0;
+    vx1 = pw;
+    vy1 = ph;
+    if (g_w.zv_w > 1 && g_w.zv_h > 1) {
+        vx0 = g_w.zv_x;
+        vy0 = g_w.zv_y;
+        vx1 = g_w.zv_x + g_w.zv_w;
+        vy1 = g_w.zv_y + g_w.zv_h;
+    }
+    if (vx0 < 0) vx0 = 0;
+    if (vy0 < 0) vy0 = 0;
+    if (vx1 > pw) vx1 = pw;
+    if (vy1 > ph) vy1 = ph;
+    vx0 &= ~1;
+    vy0 &= ~1;
+    vx1 &= ~1;
+    vy1 &= ~1;
+    if (vx1 - vx0 < 2) vx1 = (vx0 + 2 <= pw) ? vx0 + 2 : (pw & ~1);
+    if (vy1 - vy0 < 2) vy1 = (vy0 + 2 <= ph) ? vy0 + 2 : (ph & ~1);
+
+    x0 = (rx > vx0) ? (rx & ~1) : vx0;
+    y0 = (ry > vy0) ? (ry & ~1) : vy0;
+    if (x0 > vx1 - 2) x0 = (vx1 - 2) & ~1;
+    if (y0 > vy1 - 2) y0 = (vy1 - 2) & ~1;
+    x1 = rx + rw;
+    if (x1 > vx1) x1 = vx1;
+    y1 = ry + rh;
+    if (y1 > vy1) y1 = vy1;
+    x1 &= ~1;
+    y1 &= ~1;
+    if (x1 < x0 + 2) x1 = x0 + 2;
+    if (y1 < y0 + 2) y1 = y0 + 2;
+    if (x1 > vx1) x1 = vx1 & ~1;
+    if (y1 > vy1) y1 = vy1 & ~1;
+    *dx = x0;
+    *dy = y0;
+    *dw = x1 - x0;
+    *dh = y1 - y0;
+
+    if (swap_axes) {
+        /* swScale=1/3 下 buffer 为未旋转横帧：rotate=270 时面板 +x→buffer +y、面板 -y→buffer +x */
+        if (g_w.rotate == 270) {
+            l = ((long long)((ry + rh) - y1) * bw + rh / 2) / rh;
+            t = ((long long)(x0 - rx) * bh + rw / 2) / rw;
+        } else {
+            l = ((long long)(y0 - ry) * bw + rh / 2) / rh;
+            t = ((long long)((rx + rw) - x1) * bh + rw / 2) / rw;
+        }
+        w = ((long long)(*dh) * bw + rh / 2) / rh;
+        h = ((long long)(*dw) * bh + rw / 2) / rw;
+    } else {
+        l = ((long long)(x0 - rx) * bw + rw / 2) / rw;
+        t = ((long long)(y0 - ry) * bh + rh / 2) / rh;
+        w = ((long long)(*dw) * bw + rw / 2) / rw;
+        h = ((long long)(*dh) * bh + rh / 2) / rh;
+    }
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (w < 2) w = 2;
+    if (h < 2) h = 2;
+    if (l + w > bw) w = bw - l;
+    if (t + h > bh) h = bh - t;
+    if (w < 2) w = 2;
+    if (h < 2) h = 2;
+    *cx = (int)l & ~1;
+    *cy = (int)t & ~1;
+    *cw = (int)w & ~1;
+    *ch = (int)h & ~1;
+    if (*cx > bw - 2) *cx = (bw - 2) & ~1;
+    if (*cy > bh - 2) *cy = (bh - 2) & ~1;
+    if (*cx + *cw > bw) *cw = bw - *cx;
+    if (*cy + *ch > bh) *ch = bh - *cy;
+    if (*cw < 2) *cw = 2;
+    if (*ch < 2) *ch = 2;
+}
+
+/*
+ * 下发 dest 矩形：
+ *   · waylandsink：x 为带内坐标（未加 panel_x_offset），内部与 phys_to_wl_rect 同口径加 off；
+ *     允许负坐标/越界，由 Weston 合成器裁剪。
+ *   · kmssink：x 为面板绝对坐标（已加 panel_x_offset）。
+ */
+static int zoom_apply_dest(int x, int y, int w, int h) {
+    char tmp[48];
+    if (g_w.use_wayland) {
+        int off = (g_w.panel_x_offset >= 0) ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET;
+        int panel_h = (g_w.logical_w > 0) ? g_w.logical_w
+                      : ((g_w.panel_x_offset == 0 && g_w.sw_scale != 0) ? 936 : 960);
+        int wx = panel_h - (y + h);
+        int wy = off + x;
+        int ww = h;
+        int wh = w;
+        if (!g_wl_api.overlay_set_render_rect || !g_w.vsink_el) return 0;
+        if (ww < 32) ww = 32;
+        if (wh < 32) wh = 32;
+        g_w.wl_x = wx;
+        g_w.wl_y = wy;
+        g_w.wl_w = ww;
+        g_w.wl_h = wh;
+        return g_wl_api.overlay_set_render_rect(g_w.vsink_el, wx, wy, ww, wh) ? 1 : 0;
+    }
+    snprintf(tmp, sizeof(tmp), "<%d,%d,%d,%d>", x, y, w, h);
+    if (overlay_apply_rect_str(tmp)) return 1;
+    gst_util_set_object_arg(g_w.vsink_el, "render-rectangle", tmp);
+    return 0;
+}
+
+static int zoom_apply_nocrop(int rx, int ry, int rw, int rh) {
+    int pw = (g_w.panel_w > 16) ? g_w.panel_w : 480;
+    int ph = (g_w.panel_h > 16) ? g_w.panel_h : 960;
+    long long k = 1000;
+    int nw, nh, nx, ny;
+
+    if (rw < 2) rw = 2;
+    if (rh < 2) rh = 2;
+    if (rw > pw) k = k * pw / rw;
+    if (rh > ph) {
+        long long k2 = (long long)1000 * ph / rh;
+        if (k2 < k) k = k2;
+    }
+    if (k < 10) k = 10;
+    nw = (int)((long long)rw * k / 1000) & ~1;
+    nh = (int)((long long)rh * k / 1000) & ~1;
+    if (nw < 2) nw = 2;
+    if (nh < 2) nh = 2;
+    nx = (rx + (rw - nw) / 2) & ~1;
+    ny = (ry + (rh - nh) / 2) & ~1;
+    if (nx + nw > pw) nx = (pw - nw) & ~1;
+    if (ny + nh > ph) ny = (ph - nh) & ~1;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx + nw > pw) nw = (pw - nx) & ~1;
+    if (ny + nh > ph) nh = (ph - ny) & ~1;
+    if (nw < 2 || nh < 2) return 0;
+    snprintf(g_w.zoom_rect, sizeof(g_w.zoom_rect), "<%d,%d,%d,%d>", nx, ny, nw, nh);
+    if (zoom_apply_dest(nx, ny, nw, nh)) return 1;
+    return 0;
+}
+
 /*
  * videorate 之后的收尾片段（不含前导空格，以 " ! " 结尾），供两条建链路径共用：
  *   - pad-added 动态分支（demuxer 抛 pad）
@@ -1549,6 +1931,9 @@ static void video_post_rate_desc(char *out, size_t cap) {
         snprintf(out, cap, "video/x-raw,framerate=%s ! ", PB2_PANEL_RATE);
         return;
     }
+    /* 【3.6.6】记下 sink 实际拿到的 buffer 尺寸，供 ZOOM 源裁剪按像素换算 */
+    g_w.buf_w = tw;
+    g_w.buf_h = th;
     /* sw_scale=3 是 3.5.6 第十四轮加的**回退档**：插 videoscale 但用默认
      * bilinear。真机若发现「画面变形」与 lanczos 相关（同一条流、同一个矩形，
      * 只换算法就变），storage 覆盖 bili_device_profile = {"swScale":3} 即可，
@@ -2139,6 +2524,17 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
                                   on_vsink_buffer, NULL, NULL);
                 gst_object_unref(kp);
                 pb2_logf("video: edge probe on kmssink sink pad");
+            }
+        }
+        /* 【3.6.6】无感双指缩放：裁剪元数据 probe 挂在 sink 本体的 sink pad */
+        if (g_w.vsink_el && pb2_crop_meta_ready()) {
+            GstPad *zp = gst_element_get_static_pad(g_w.vsink_el, "sink");
+            if (zp) {
+                gst_pad_add_probe(zp, GST_PAD_PROBE_TYPE_BUFFER,
+                                  on_zoom_crop, NULL, NULL);
+                gst_object_unref(zp);
+                pb2_logf("video: zoom crop probe on %s sink pad",
+                         g_w.use_wayland ? "waylandsink" : "kmssink");
             }
         }
         /* 【P0-4】成功连上之后才置位 */
@@ -3381,6 +3777,9 @@ static void teardown_pipeline_ex(int close_src) {
     g_w.vcrop_owned = 0;
     g_w.src_w = 0;
     g_w.src_h = 0;
+    g_w.buf_w = 0;
+    g_w.buf_h = 0;
+    atomic_store_explicit(&g_w.zoom_meta_on, 0, memory_order_release);
     g_w.rect_hidden = 0;
     /* 管线没了，迟到宽限自然失效；不清会让下一次 arm 之前误判「已过期」 */
     g_w.late_grace_until_ms = 0;
@@ -3836,6 +4235,15 @@ parse_it:
             g_w.vsink = vs;
             g_w.vsink_el = vs;
             g_w.vsink_el_owned = 1;
+            if (pb2_crop_meta_ready()) {
+                GstPad *zp = gst_element_get_static_pad(vs, "sink");
+                if (zp) {
+                    gst_pad_add_probe(zp, GST_PAD_PROBE_TYPE_BUFFER,
+                                      on_zoom_crop, NULL, NULL);
+                    gst_object_unref(zp);
+                    pb2_logf("video: zoom crop probe on raw-fixed sink");
+                }
+            }
         }
         g_w.bus = gst_element_get_bus(g_w.pipe);
     if (!g_w.bus) {
@@ -4122,6 +4530,15 @@ static void do_open(pb2_open_req_t *req) {
     g_w.vcrop_b = 0;
     g_w.panel_w = 480;
     g_w.panel_h = (g_w.logical_w > 0) ? g_w.logical_w : 960;
+    g_w.buf_w = 0;
+    g_w.buf_h = 0;
+    atomic_store_explicit(&g_w.zoom_crop_packed, 0, memory_order_release);
+    atomic_store_explicit(&g_w.zoom_meta_on, 0, memory_order_release);
+    snprintf(g_w.zoom_rect, sizeof(g_w.zoom_rect), "%s", g_w.rect);
+    g_w.zv_x = 0;
+    g_w.zv_y = 0;
+    g_w.zv_w = g_w.panel_w;
+    g_w.zv_h = g_w.panel_h;
     /*
      * 【3.5.14 弹幕】新会话 = 新视频，旧弹幕必须掉干净。
      *
@@ -6137,6 +6554,10 @@ static void process_cmd(pb2_cmd_t *c) {
 
             if (rw > 1 || rh > 1) rx += (g_w.panel_x_offset >= 0 ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET);
             snprintf(rect, sizeof(rect), "<%d,%d,%d,%d>", rx, ry, rw, rh);
+            /* 【3.6.6】SET_RECT 换盒子后清掉旧裁剪，保持 zoom_meta_on 清除复用池旧 meta */
+            atomic_store_explicit(&g_w.zoom_crop_packed, 0, memory_order_release);
+            atomic_store_explicit(&g_w.zoom_meta_on, 1, memory_order_release);
+            snprintf(g_w.zoom_rect, sizeof(g_w.zoom_rect), "%s", rect);
 
             /*
              * ================== kmssink render-rectangle 是单向棘轮 ==================
@@ -6395,6 +6816,119 @@ static void process_cmd(pb2_cmd_t *c) {
                 gst_element_set_state(g_w.pipe, GST_STATE_PAUSED);
                 pb2_logf("SET_RECT: pulse done -> back to PAUSED");
             }
+            break;
+        }
+        case PB2_CMD_ZOOM:
+        {
+            int zrx_band, zrx, zry, zrw, zrh;
+            int zbw = 0, zbh = 0;
+            static long long zoom_log_ms = 0;
+            static int zoom_noapi_logged = 0;
+            long long t0_zoom = pb2_now_ms();
+
+            if (!(g_w.pipe && g_w.pipeline_alive && g_w.vsink_el)) {
+                g_zoom_path = 3;
+                g_zoom_err = 1;
+                break;
+            }
+            if (g_w.rect_hidden) {
+                g_zoom_path = 3;
+                g_zoom_err = 16;
+                break;
+            }
+            zrx_band = (int)(short)((c->i64 >> 0) & 0xFFFF);
+            zry = (int)(short)((c->i64 >> 16) & 0xFFFF);
+            zrw = (int)(unsigned short)((c->i64 >> 32) & 0xFFFF);
+            zrh = (int)(unsigned short)((c->i64 >> 48) & 0xFFFF);
+            if (zrw < 2 || zrh < 2) {
+                g_zoom_path = 3;
+                g_zoom_err = 16;
+                break;
+            }
+            {
+                int have_buf = zoom_buf_size(&zbw, &zbh) && zbw > 1 && zbh > 1;
+                g_zoom_bw = have_buf ? zbw : 0;
+                g_zoom_bh = have_buf ? zbh : 0;
+                g_zoom_err = (have_buf ? 0 : 2)
+                           | ((g_w.use_wayland || pb2_crop_meta_ready()) ? 0 : 4)
+                           | (g_w.use_wayland
+                                ? (g_wl_api.overlay_set_render_rect ? 0 : 8)
+                                : (pb2_overlay_fn() ? 0 : 8));
+            }
+
+            if (g_w.use_wayland) {
+                /* waylandsink 传带内坐标 zrx_band，zoom_apply_dest 内部只加一次 panel_x_offset */
+                atomic_store_explicit(&g_w.zoom_crop_packed, 0, memory_order_release);
+                atomic_store_explicit(&g_w.zoom_meta_on, 1, memory_order_release);
+                snprintf(g_w.zoom_rect, sizeof(g_w.zoom_rect), "<%d,%d,%d,%d>",
+                         zrx_band, zry, zrw, zrh);
+                if (zoom_apply_dest(zrx_band, zry, zrw, zrh)) {
+                    g_zoom_path = 1;
+                    g_zoom_err = 0;
+                } else {
+                    g_zoom_path = 3;
+                    g_zoom_err = 8;
+                }
+                if (t0_zoom - zoom_log_ms > 500) {
+                    zoom_log_ms = t0_zoom;
+                    pb2_logf("ZOOM(wl) dst=%s wl=(%d,%d,%d,%d) buf=%dx%d",
+                             g_w.zoom_rect, g_w.wl_x, g_w.wl_y, g_w.wl_w, g_w.wl_h, zbw, zbh);
+                }
+                break;
+            }
+
+            zrx = zrx_band + (g_w.panel_x_offset >= 0 ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET);
+
+            if (zbw > 1 && zbh > 1 && pb2_crop_meta_ready() && pb2_overlay_fn()) {
+                int dx, dy, dw, dh, cx, cy, cw, ch;
+                g_zoom_path = 1;
+                g_zoom_err = 0;
+                compute_zoom_view(zrx, zry, zrw, zrh, &dx, &dy, &dw, &dh,
+                                  &cx, &cy, &cw, &ch);
+                atomic_store_explicit(&g_w.zoom_crop_packed,
+                                      pack_zoom_crop(cx, cy, cw, ch),
+                                      memory_order_release);
+                atomic_store_explicit(&g_w.zoom_meta_on, 1, memory_order_release);
+                snprintf(g_w.zoom_rect, sizeof(g_w.zoom_rect), "<%d,%d,%d,%d>", dx, dy, dw, dh);
+                zoom_apply_dest(dx, dy, dw, dh);
+                if (g_w.paused && !g_w.seek_pending && g_w.pipe && g_w.pipeline_alive) {
+                    gst_element_set_state(g_w.pipe, GST_STATE_PLAYING);
+                    pb2_sleep_ms(120);
+                    gst_element_set_state(g_w.pipe, GST_STATE_PAUSED);
+                }
+                if (t0_zoom - zoom_log_ms > 500) {
+                    zoom_log_ms = t0_zoom;
+                    pb2_logf("ZOOM dst=%s crop=(%d,%d,%d,%d) buf=%dx%d view=%d,%d,%d,%d in=%d,%d,%d,%d",
+                             g_w.zoom_rect, cx, cy, cw, ch, zbw, zbh,
+                             g_w.zv_x, g_w.zv_y, g_w.zv_w, g_w.zv_h,
+                             zrx, zry, zrw, zrh);
+                }
+            } else {
+                int applied = zoom_apply_nocrop(zrx, zry, zrw, zrh);
+                g_zoom_path = applied ? 2 : 3;
+                if (!zoom_noapi_logged) {
+                    zoom_noapi_logged = 1;
+                    pb2_logf("ZOOM degrade to dest-only (applied=%d, NO seek) err=%d buf=%dx%d",
+                             applied, g_zoom_err, zbw, zbh);
+                }
+            }
+            break;
+        }
+        case PB2_CMD_ZOOM_VIEW: {
+            int vx, vy, vw, vh;
+            vx = (int)(short)((c->i64 >> 0) & 0xFFFF);
+            vy = (int)(short)((c->i64 >> 16) & 0xFFFF);
+            vw = (int)(unsigned short)((c->i64 >> 32) & 0xFFFF);
+            vh = (int)(unsigned short)((c->i64 >> 48) & 0xFFFF);
+            if (vw < 2 || vh < 2) break;
+            vx += (g_w.panel_x_offset >= 0 ? g_w.panel_x_offset : PB2_PANEL_X_OFFSET);
+            g_w.zv_x = vx;
+            g_w.zv_y = vy;
+            g_w.zv_w = vw;
+            g_w.zv_h = vh;
+            pb2_logf("ZOOM_VIEW = <%d,%d,%d,%d> (panel %dx%d, offset %d, wl=%d)",
+                     vx, vy, vw, vh, g_w.panel_w, g_w.panel_h, g_w.panel_x_offset,
+                     g_w.use_wayland);
             break;
         }
         case PB2_CMD_DM_FEED: {
@@ -6868,6 +7402,12 @@ int pb2_session_plane_id(void) { return g_w.kms_plane_id; }
 int pb2_session_sw_scale(void) { return g_w.sw_scale; }
 int pb2_session_buf_scale(void) {
     return (g_w.buf_scale >= 50 && g_w.buf_scale <= 400) ? g_w.buf_scale : 100;
+}
+void pb2_session_zoom_stat(int *path, int *err, int *bw, int *bh) {
+    if (path) *path = g_zoom_path;
+    if (err) *err = g_zoom_err;
+    if (bw) *bw = g_zoom_bw;
+    if (bh) *bh = g_zoom_bh;
 }
 /* 1 = 本会话因音频设备被占而主动降级为无声（片源本身有音轨） */
 int pb2_session_audio_off(void) { return g_w.audio_off; }

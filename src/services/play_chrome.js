@@ -506,7 +506,8 @@ export function videoReserve(bands, barOverlay) {
  *   与双指平滑拖动位置；退出全屏时复位为 100% 居中。 */
 export const VIDEO_SCALE_MIN = 0.4;
 export const VIDEO_SCALE_MAX = 1.0;
-export const VIDEO_SCALE_FULL_MAX = 16.0;
+/* 【3.6.6】全屏最大倍率从 16 收到 4（超过 4x 放大同一低分 buffer 只剩马赛克）。 */
+export const VIDEO_SCALE_FULL_MAX = 4.0;
 export const VIDEO_SCALE_SNAP = 0.96;
 export const VIDEO_SCALE_FULL_SNAP_LO = 0.97;
 export const VIDEO_SCALE_FULL_SNAP_HI = 1.03;
@@ -526,21 +527,31 @@ export function snapVideoScale(scale, full) {
   return s >= VIDEO_SCALE_SNAP ? VIDEO_SCALE_MAX : s;
 }
 
+/* 全屏平移钳位：取「相册式边界」与「画面中心可到带边缘」的较大者。 */
 export function clampVideoPan(panX, panY, opts) {
   const o = opts || {};
   if (o.full !== true) return { x: 0, y: 0 };
   const s = clampVideoScale(o.scale, true);
-  const vpW = Math.max(2, Math.round(num(o.viewportW || o.boxW, 960)));
-  const bh = Math.max(2, Math.round(num(o.boxH, 266)));
+  const vw = Math.max(2, Math.round(num(o.viewportW || o.boxW, 960)));
+  const vh = Math.max(2, Math.round(num(o.viewportH || o.boxH, 266)));
   const fw = Math.max(2, Math.round(num(o.fitW || o.boxW, 473))) * s;
-  const fh = Math.max(2, Math.round(num(o.fitH || o.boxH, bh))) * s;
-  const minVis = Math.min(48, Math.round(Math.min(fw, fh) / 2));
-  const maxX = Math.max(0, Math.round(vpW / 2 + fw / 2 - minVis));
-  const maxY = Math.max(0, Math.round(bh / 2 + fh / 2 - minVis));
+  const fh = Math.max(2, Math.round(num(o.fitH || o.boxH, vh))) * s;
+  const albumX = (fw > vw) ? Math.round((fw - vw) / 2) : 0;
+  const albumY = (fh > vh) ? Math.round((fh - vh) / 2) : 0;
+  const maxX = Math.max(albumX, Math.round(vw / 2));
+  const maxY = Math.max(albumY, Math.round(vh / 2));
   return {
     x: clamp(Math.round(num(panX, 0)), -maxX, maxX),
     y: clamp(Math.round(num(panY, 0)), -maxY, maxY)
   };
+}
+
+/* 逻辑平移 → 面板物理平移（direction=270 / transpose=2 时做 90° 转置 (dy, -dx)）。 */
+export function panToPhysical(panX, panY, transpose) {
+  const x = Math.round(num(panX, 0));
+  const y = Math.round(num(panY, 0));
+  if (transpose === 2) return { x: y, y: -x };
+  return { x: x, y: y };
 }
 
 export function scaleVideoBox(box, scale, opts) {

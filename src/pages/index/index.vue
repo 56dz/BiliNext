@@ -2125,7 +2125,8 @@ import {
   getScreenState,
   screenStateName,
   getBrightness,
-  fitLogicalRect
+  fitLogicalRect,
+  logicalRectToPhysicalRect
 } from '../../services/screen.js';
 // 图标：本地 PNG 走 aiot-vue-cli 的 image 插件 → 产物 images/<md5>.png（见 rollup-plugins/image.js）。
 // 不用 falcon-ui 的 icon 组件：它依赖 font-family: falcon-icons，但包内没有该字体文件（渲染为空）。
@@ -2367,7 +2368,7 @@ import {
   seekValueFromMs, seekRatioFromValue, SEEK_BAR_MAX, SEEK_TRACK_PX, SEEK_HANDLE_PX,
   SEEK_ACTIVE_COLOR, SEEK_TRACK_COLOR, SEEK_HANDLE_COLOR,
   CC_BAND_H, CHROME_LOAD_MS, AUTO_HIDE_MS,
-  snapVideoScale, scaleVideoBox, videoHoleLayout, clampVideoPan,
+  snapVideoScale, scaleVideoBox, videoHoleLayout, clampVideoPan, panToPhysical,
   extractTouchPoint, touchPointerId, pinchDistance, pinchCenter,
   pinchScaleFromPoints, pinchPanFromPoints
 } from '../../services/play_chrome.js';
@@ -4004,6 +4005,8 @@ export default {
     this._zoomBusy = false;
     this._zoomPending = false;
     this._zoomNoteText = '';
+    this._zoomViewKey = '';
+    this._zoomViewUnsupported = false;
     this._loadTimer = 0; // 加载动画定时器（120ms 一帧，只在 loading 期间跑）
     this.mixinMemo = {}; // WBI 密钥会话级缓存（播放与搜索共享）
     this.client = createClient({});
@@ -5291,6 +5294,7 @@ export default {
        * 平面永远停在整列高 —— 字幕 DOM 画在下面被 KMS 平面盖住，
        * 用户看到的就是「字幕键开着却没有字幕，关一下再开才正常」。 */
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       /* 【分P / 合集】起播成功才更新结构：失败时保留旧列表，
@@ -5363,6 +5367,7 @@ export default {
       this._ccAnchor = null;
       this._tickPos = -1;
       this._tickFrames = -1;
+      this._zoomViewKey = '';
       /* 【3.6.4】换片必须清掉可信位置，否则新视频开头位置比上一支的末位置小
        * 个几十万毫秒，会被毛刺防护误判成「向后跳」而拒绝更新。 */
       this._lastGoodPos = 0;
@@ -6402,13 +6407,14 @@ export default {
             width: p.portraitVideoArea.width,
             height: p.portraitVideoArea.height
           };
-        const boxPt = scaleVideoBox(areaPt, this.videoScale, {
+        const fitPt = playVideoRectsFor(s.width || 720, s.height || 1280, p, false, areaPt, true);
+        const panPt = panToPhysical(this.videoPanX, this.videoPanY, p.transpose);
+        const boxPt = scaleVideoBox(fitPt.physical, this.videoScale, {
           full: this.ui.side === true,
-          panX: this.videoPanX,
-          panY: this.videoPanY
+          panX: panPt.x,
+          panY: panPt.y
         });
-        const rPt = playVideoRectsFor(s.width || 720, s.height || 1280, p, false, boxPt, true);
-        return { physical: rPt.physical, cropX: 0, cropY: 0 };
+        return { physical: boxPt, cropX: 0, cropY: 0, view: this.buildZoomViewRect(areaPt, p) };
       }
       const b = this.bands;
       /* 【第二十八轮】普通态只有一种盒子：中列宽 × 中列总高。
@@ -6442,13 +6448,40 @@ export default {
        * 起播高 48 物理像素 —— 起播时画面在控制条上方，一旦字幕开关触发这次重算，
        * 画面就掉到控制条底下去，用户看到「有时覆盖、有时不覆盖」。 */
       const box0 = bandBox(area, { top: b.top, cc: videoReserve(b, p.barOverlay), bar: 0 });
-      const box = scaleVideoBox(box0, this.videoScale, {
-        full: this.ui.side === true,
-        panX: this.videoPanX,
-        panY: this.videoPanY
+      const fit = playVideoRectsFor(s.width || 640, s.height || 360, p, s.live === true, box0);
+      const isFull = this.ui.side === true;
+      const pan = panToPhysical(this.videoPanX, this.videoPanY, p.transpose);
+      const box = scaleVideoBox(fit.physical, this.videoScale, {
+        full: isFull,
+        panX: pan.x,
+        panY: pan.y
       });
-      const r = playVideoRectsFor(s.width || 640, s.height || 360, p, s.live === true, box);
-      return { physical: r.physical, cropX: 0, cropY: 0 };
+      return { physical: box, cropX: 0, cropY: 0, view: this.buildZoomViewRect(area, p) };
+    },
+    buildZoomViewRect(area, p) {
+      const r = logicalRectToPhysicalRect(area, p.logical, p.physical, p.direction);
+      const y = Math.round(r.y) + Math.round(p.rowOffset || 0);
+      return {
+        x: Math.round(r.x) & ~1,
+        y: y & ~1,
+        width: Math.max(2, Math.round(r.width) & ~1),
+        height: Math.max(2, Math.round(r.height) & ~1)
+      };
+    },
+    async syncZoomView(view) {
+      if (!view || this._zoomViewUnsupported) return;
+      const key = view.x + ',' + view.y + ',' + view.width + ',' + view.height;
+      if (key === this._zoomViewKey) return;
+      try {
+        const res = await player.setVideoZoomView(view.x, view.y, view.width, view.height);
+        if (res && res.ok === false) {
+          if (res.code === 'PLAYER_UNSUPPORTED') this._zoomViewUnsupported = true;
+          return;
+        }
+        this._zoomViewKey = key;
+      } catch (e) {
+        logWarn('[zoom] setZoomView 异常: ' + ((e && e.message) || e));
+      }
     },
     /* 字幕带出现/消失时把新的物理矩形热更新给 kmssink（不再用于全屏）。
      * → true = 样式已下发（或本来就不该下发）；false = native 明确拒绝。 */
@@ -6485,6 +6518,14 @@ export default {
        * native 会走 size_same 分支直接 overlay，不重建管线。 */
       const isSide = tag === 'side-on' || tag === 'side-off';
       const isZoom = tag === 'zoom';
+      if (isCc || isSide) {
+        if (this.videoScale !== 1 || this.videoPanX !== 0 || this.videoPanY !== 0) {
+          this.videoScale = 1;
+          this.videoPanX = 0;
+          this.videoPanY = 0;
+        }
+        this.clearPinchState();
+      }
       if (!isCc && !isSide && !isZoom) {
         logWarn('[chrome] 几何恒定，跳过 setVideoRect (' + tag + ')');
         return true;
@@ -6499,6 +6540,7 @@ export default {
       }
       const r = await this.buildVideoRect();
       if (!r) return true;
+      await this.syncZoomView(r.view);
       s.rectPhysical = r.physical;
       /* 【同一个矩形不重复下发】kmssink 的 render-rectangle 是 write-only 属性，
        * 只在 reconfigure（分配 plane）那一刻被读；暂停态每次下发还要额外把管线
@@ -6510,22 +6552,33 @@ export default {
        *     正是这么来的。这里用上一次**成功下发**的物理矩形做短路，点两下等于
        *     一次都不碰 native。 */
       const key = r.physical.x + ',' + r.physical.y + ',' + r.physical.width + ',' + r.physical.height;
-      if (key === this._rectKey) {
+      if (!isZoom && key === this._rectKey) {
         logWarn('[chrome] rect 未变，跳过下发 (' + key + ') ' + (reason || ''));
         return true;
       }
       try {
-        const res = await player.setVideoRect(
-          r.physical.x, r.physical.y, r.physical.width, r.physical.height);
+        const prof = await ensureProfile();
+        const zoomCmd = isZoom && !!(prof && prof.swScale || this.play.useWayland);
+        const send = zoomCmd ? player.setVideoZoom : player.setVideoRect;
+        let res = await send(r.physical.x, r.physical.y, r.physical.width, r.physical.height);
+        if (zoomCmd && res && res.ok === false && res.code === 'PLAYER_UNSUPPORTED') {
+          res = await player.setVideoRect(
+            r.physical.x, r.physical.y, r.physical.width, r.physical.height);
+        }
         if (res && res.ok === false) {
-          logWarn('[chrome] setVideoRect 不支持: ' + (res.code || '') + ' (' + (reason || '') + ')');
+          logWarn('[chrome] ' + (zoomCmd ? 'setVideoZoom' : 'setVideoRect') +
+            ' 不支持: ' + (res.code || '') + ' (' + (reason || '') + ')');
           return false;
         }
-        this._rectKey = key; // 只有成功才记账，失败还能重试
+        if (isZoom) {
+          this._rectKey = '';
+        } else {
+          this._rectKey = key; // 只有成功才记账，失败还能重试
+        }
         logWarn('[chrome] rect ' + key + ' (' + (reason || '') + ')');
         return true;
       } catch (e) {
-        logWarn('[chrome] setVideoRect 异常: ' + ((e && e.message) || e));
+        logWarn('[chrome] 几何下发异常: ' + ((e && e.message) || e));
         return false;
       }
     },
@@ -6854,6 +6907,7 @@ export default {
       /* 【3.5.28】同 onPlayItem：换片段也是新会话，平面按新 bands 重配过，
        * 上一段的矩形记忆必须失效，否则字幕带的矩形变更会被误判成「没变」。 */
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       this.play.state = 'playing';
@@ -7899,8 +7953,6 @@ export default {
     },
     async scheduleZoomGeometry(immediate) {
       if (this.mode !== 'play') return;
-      const p = await ensureProfile();
-      if (p && p.swScale && !immediate) return;
       if (immediate) {
         if (this._zoomThrottleT) {
           clearTimeout(this._zoomThrottleT);
@@ -7911,11 +7963,12 @@ export default {
         return;
       }
       if (this._zoomThrottleT) return;
+      if (this.play.state !== 'playing') return;
       const t = setTimeout(() => {
         this._timers.delete(t);
         this._zoomThrottleT = 0;
         this.flushZoomGeometry();
-      }, 65);
+      }, 45);
       this._zoomThrottleT = t;
       this._timers.add(t);
     },
@@ -7955,6 +8008,7 @@ export default {
       return clampVideoPan(panX, panY, {
         full: true,
         viewportW: vpW,
+        viewportH: boxH,
         boxH: boxH,
         scale: scale,
         fitW: fit.width,
@@ -8043,18 +8097,16 @@ export default {
         this.videoScale = next;
         this.videoPanX = nextPanX;
         this.videoPanY = nextPanY;
-        this.showZoomNote(next, rawOverMax);
-        const needSync = Math.abs(next - this._pinch.lastApplied) >= 0.02 ||
-          Math.abs(nextPanX - this._pinch.lastAppliedPanX) >= 4 ||
-          Math.abs(nextPanY - this._pinch.lastAppliedPanY) >= 4;
+        this._pinch.promptFull = this._pinch.promptFull || rawOverMax;
+        const needSync = Math.abs(next - this._pinch.lastApplied) >= 0.008 ||
+          Math.abs(nextPanX - this._pinch.lastAppliedPanX) >= 2 ||
+          Math.abs(nextPanY - this._pinch.lastAppliedPanY) >= 2;
         if (needSync) {
           this._pinch.lastApplied = next;
           this._pinch.lastAppliedPanX = nextPanX;
           this._pinch.lastAppliedPanY = nextPanY;
           this.scheduleZoomGeometry(false);
         }
-      } else if (rawOverMax) {
-        this.showZoomNote(1, true);
       }
     },
     onVideoTE(e) {
@@ -8075,6 +8127,7 @@ export default {
       }
       if (this._pinch && Object.keys(this._pinchPointers || {}).length < 2) {
         const wasActive = this._pinch.active;
+        const startScale = this._pinch.startScale;
         const promptFull = this._pinch.promptFull === true;
         this._pinch = null;
         if (wasActive) {
@@ -8100,11 +8153,31 @@ export default {
             this.videoPanX = 0;
             this.videoPanY = 0;
           }
-          this.showZoomNote(this.videoScale, promptFull && !isFull && this.videoScale >= 1);
+          if (Math.abs(this.videoScale - startScale) >= 0.01 || promptFull) {
+            this.showZoomNote(this.videoScale, promptFull && !isFull && this.videoScale >= 1);
+          }
           this.scheduleZoomGeometry(true);
           logWarn('[zoom] scale=' + this.videoScale + ' pan=' + this.videoPanX + ',' + this.videoPanY);
+          const zt = setTimeout(() => {
+            this._timers.delete(zt);
+            this.refreshZoomStat();
+          }, 200);
+          this._timers.add(zt);
         }
       }
+    },
+    async refreshZoomStat() {
+      try {
+        const st = await player.zoomStat();
+        if (!st || st.ok === false) return;
+        logWarn('[zoom] stat path=' + st.path + ' err=' + st.err +
+          ' buf=' + st.bufW + 'x' + st.bufH);
+        if (st.path === 1 || st.path === 0) return;
+        if (!this._zoomNoteText || !this.play.note) return;
+        const tag = st.path === 2 ? ' ·仅缩放' : (' ·未生效' + (st.err || 0));
+        this._zoomNoteText = this._zoomNoteText + tag;
+        this.play.note = this._zoomNoteText;
+      } catch (e) { /* 老 native 无此导出：忽略 */ }
     },
     /* 控件收起时顶栏/控制条只剩纯黑占位：点这两条也要能把控件叫回来。
      * 真机反馈「全屏后点下方不出进度条」—— 那 32px 当时既没有进度条、
@@ -9123,6 +9196,7 @@ export default {
       this.ui.side = false;
       this.ui.frame = 0;
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       this._bgClosed = false;
@@ -9203,6 +9277,7 @@ export default {
       this.ui.side = false;
       this.ui.frame = 0;
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       this._bgClosed = false;
@@ -10092,6 +10167,7 @@ export default {
         return;
       }
       this._rectKey = rect ? (rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height) : '';
+      this._zoomViewKey = '';
       this._dmLastTickKey = '';
       if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
       this.play.state = wasPaused ? 'paused' : 'playing';
@@ -10764,6 +10840,7 @@ export default {
       /* 新会话必须清掉矩形记忆：管线是新建的，平面按 build_pipeline 的盒子
        * 重配过，跟我们上一轮记的 chrome 盒子不一定相同。 */
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._bgClosed = false;
       this._bgPosMs = 0;
       this._bgWasPaused = false;

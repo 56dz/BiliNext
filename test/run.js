@@ -7347,8 +7347,34 @@ async function main() {
     assert.ok(/overlayHoleLayout\.holeStyle/.test(vue) && /class="pvideo-pad"/.test(vue) &&
       /\.pvideo-mid\s*\{/.test(less) && /\.pvideo-pad\s*\{/.test(less),
       '缩小时须渲染纯黑填充块避免透出旧帧像素');
-    assert.ok(/scaleVideoBox\(box0, this\.videoScale, \{/.test(vue),
-      'buildVideoRect 必须按 videoScale 与 videoPanX/Y 同步计算 KMS 物理矩形');
+    assert.ok(/const fit = playVideoRectsFor\([^)]*box0\)/.test(vue) &&
+      /scaleVideoBox\(fit\.physical, this\.videoScale, \{/.test(vue),
+      'buildVideoRect 必须先算基准矩形，再在物理像素上应用 videoScale / videoPanX/Y');
+    assert.ok(/const fitPt = playVideoRectsFor\([^)]*areaPt, true\)/.test(vue) &&
+      /scaleVideoBox\(fitPt\.physical, this\.videoScale, \{/.test(vue),
+      'buildVideoRect 竖屏分支也必须在物理像素上应用缩放平移并下发 view');
+    assert.ok(/panToPhysical\(this\.videoPanX, this\.videoPanY, p\.transpose\)/.test(vue),
+      '平移必须按面板 transpose 换成物理方向');
+    assert.ok(/view: this\.buildZoomViewRect\(area, p\)/.test(vue) &&
+      /async syncZoomView\(view\)/.test(vue) &&
+      /player\.setVideoZoomView\(/.test(vue),
+      'buildVideoRect 必须把可见带交给 setZoomView');
+    assert.ok(/player\.setVideoZoom\b/.test(vue) && /const zoomCmd = isZoom/.test(vue),
+      'zoom 几何必须走 setVideoZoom（crop meta 通道）');
+    const sessZoom = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'session', 'session.c'), 'utf8');
+    const jsapiZoom = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'jsapi_player2.c'), 'utf8');
+    const qh = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'core', 'queue.h'), 'utf8');
+    assert.ok(/PB2_CMD_ZOOM = 17/.test(qh) && /PB2_CMD_ZOOM_VIEW = 18/.test(qh),
+      'queue.h 必须新增 ZOOM / ZOOM_VIEW 命令');
+    assert.ok(/on_zoom_crop/.test(sessZoom) && /compute_zoom_view/.test(sessZoom) &&
+      /pb2_session_zoom_stat/.test(sessZoom) && /zoom_crop_packed/.test(sessZoom),
+      'session.c 必须有 crop meta probe + 单64位原子裁剪 + 缩放几何 + 诊断');
+    assert.ok(/X\("setZoom", js_set_zoom, 4\)/.test(jsapiZoom) &&
+      /X\("setZoomView", js_set_zoom_view, 4\)/.test(jsapiZoom) &&
+      /X\("zoomStat", js_zoom_stat, 0\)/.test(jsapiZoom),
+      'jsapi_player2.c 必须导出 setZoom / setZoomView / zoomStat');
+    assert.ok(/if \(!isZoom && key === this\._rectKey\)/.test(vue),
+      'zoom 不能被矩形去重短路吃掉');
     assert.ok(/const isZoom = tag === 'zoom';/.test(vue),
       'applyVideoGeometry 必须放行 zoom 矩形热更新');
     assert.ok(/请全屏后再放大/.test(vue),
@@ -8265,7 +8291,10 @@ async function main() {
     assert.strictEqual(pt.pw, 266);
     assert.strictEqual(pt.ph, 960);
     assert.strictEqual(pt.topH + pt.videoH + pt.bottomH, 960);
-    assert.strictEqual(pt.videoH, 473);
+    assert.strictEqual(pt.videoH, 472);
+    assert.strictEqual(pt.topH % 2, 0);
+    assert.strictEqual(pt.videoH % 2, 0);
+    assert.strictEqual(pt.bottomH % 2, 0);
     assert.strictEqual(pt.videoX, pt.bottomH);
     const r916 = dpMod.playVideoRectsFor(1080, 1920, pX6, false, pX6.portraitVideoArea, true);
     assert.strictEqual(r916.physical.width, 266);
@@ -8275,6 +8304,9 @@ async function main() {
     const pX7 = dpMod.buildProfile({ name: 'x7p' });
     const pt7 = pX7.layout.portraitPlay;
     assert.strictEqual(pt7.topH + pt7.videoH + pt7.bottomH, 936);
+    assert.strictEqual(pt7.topH % 2, 0);
+    assert.strictEqual(pt7.videoH % 2, 0);
+    assert.strictEqual(pt7.bottomH % 2, 0);
   });
 
   test('play_session: 开启自动旋转后竖屏视频自动转 transpose=0，横屏保持 transpose=2', async () => {

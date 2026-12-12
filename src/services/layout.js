@@ -109,13 +109,14 @@ export function buildLayout(width, height) {
   const rightColH = H;
   const rightBodyH = Math.max(60, H - rightInputH);
 
-  // ---------- 竖屏播放态（仿 B 站手机竖屏 Story 模式：顶栏 56 + 9:16 视频 473 + 底部互动/评论抽屉 431 = 960） ----------
+  // ---------- 竖屏播放态（仿 B 站手机竖屏 Story 模式：顶栏 + 9:16 视频 + 底部互动/评论抽屉） ----------
+  // pTopH / pVideoH 强制偶数化，保证 pBottomH 也为偶数，避免 rotate(90deg) 围绕 .5px 中心产生亚像素偏移
   const pW = H;
   const pH = W;
-  const pTopH = clamp(round((56 * pH) / BASE.width), 48, 64);
+  const pTopH = clamp(round((56 * pH) / BASE.width), 48, 64) & ~1;
   const pBottomMin = 260;
   const pVideoIdeal = round((pW * 16) / 9);
-  const pVideoH = clamp(pVideoIdeal, 240, Math.max(240, pH - pTopH - pBottomMin));
+  const pVideoH = clamp(pVideoIdeal, 240, Math.max(240, pH - pTopH - pBottomMin)) & ~1;
   const pBottomH = Math.max(180, pH - pTopH - pVideoH);
   const pVideoX = pBottomH;
   const pBottomTabsH = 34;

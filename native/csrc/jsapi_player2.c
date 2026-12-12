@@ -476,6 +476,79 @@ static JSValue js_set_rect(JSContext *ctx, JSValueConst this_val, int argc, JSVa
 }
 
 /*
+ * setZoom(x, y, w, h)：双指缩放专用（不 seek、不改 caps、不重建管线）。
+ * 坐标为带内物理坐标（允许负值/越出面板），native 自行加 panel_x_offset。
+ */
+static JSValue js_set_zoom(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int32_t x = 0, y = 0, w = 0, h = 0;
+    int64_t packed;
+    if (argc >= 1) JS_ToInt32(ctx, &x, argv[0]);
+    if (argc >= 2) JS_ToInt32(ctx, &y, argv[1]);
+    if (argc >= 3) JS_ToInt32(ctx, &w, argv[2]);
+    if (argc >= 4) JS_ToInt32(ctx, &h, argv[3]);
+    if (x < -32768) x = -32768; if (x > 32767) x = 32767;
+    if (y < -32768) y = -32768; if (y > 32767) y = 32767;
+    if (w < 0) w = 0; if (w > 65535) w = 65535;
+    if (h < 0) h = 0; if (h > 65535) h = 65535;
+    packed = (int64_t)((uint32_t)(uint16_t)(int16_t)x)
+           | ((int64_t)((uint32_t)(uint16_t)(int16_t)y) << 16)
+           | ((int64_t)((uint32_t)(uint16_t)w) << 32)
+           | ((int64_t)((uint32_t)(uint16_t)h) << 48);
+    if (pb2_session_cmd(PB2_CMD_ZOOM, packed, NULL) != 0) {
+        return mk_fail(ctx, "PLAYER_BUSY", "queue full");
+    }
+    return mk_ok(ctx);
+}
+
+/*
+ * setZoomView(x, y, w, h)：设置可见带（带内物理坐标，native 加 panel_x_offset）。
+ */
+static JSValue js_set_zoom_view(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    int32_t x = 0, y = 0, w = 0, h = 0;
+    int64_t packed;
+    if (argc >= 1) JS_ToInt32(ctx, &x, argv[0]);
+    if (argc >= 2) JS_ToInt32(ctx, &y, argv[1]);
+    if (argc >= 3) JS_ToInt32(ctx, &w, argv[2]);
+    if (argc >= 4) JS_ToInt32(ctx, &h, argv[3]);
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x > 32767) x = 32767;
+    if (y > 32767) y = 32767;
+    if (w <= 0 || h <= 0) {
+        return mk_fail(ctx, "PLAYER_BAD_ARG", "view must be positive");
+    }
+    if (w > 65535) w = 65535;
+    if (h > 65535) h = 65535;
+    packed = (int64_t)((uint32_t)(uint16_t)(int16_t)x)
+           | ((int64_t)((uint32_t)(uint16_t)(int16_t)y) << 16)
+           | ((int64_t)((uint32_t)(uint16_t)w) << 32)
+           | ((int64_t)((uint32_t)(uint16_t)h) << 48);
+    if (pb2_session_cmd(PB2_CMD_ZOOM_VIEW, packed, NULL) != 0) {
+        return mk_fail(ctx, "PLAYER_BUSY", "queue full");
+    }
+    return mk_ok(ctx);
+}
+
+/*
+ * zoomStat()：上一次双指缩放路径诊断（path: 1=正常 2=仅缩放 3=未生效）。
+ */
+static JSValue js_zoom_stat(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    int path = 0, err = 0, bw = 0, bh = 0;
+    JSValue res;
+    (void)this_val; (void)argc; (void)argv;
+    pb2_session_zoom_stat(&path, &err, &bw, &bh);
+    res = JS_NewObject(ctx);
+    mk_bool(ctx, "ok", 1, res);
+    mk_int(ctx, "path", path, res);
+    mk_int(ctx, "err", err, res);
+    mk_int(ctx, "bufW", bw, res);
+    mk_int(ctx, "bufH", bh, res);
+    return res;
+}
+
+/*
  * recover()：原地自愈，无参数、非阻塞。
  *
  * 【为什么必须有这个导出】以前 JS 侧 play_session.js 的 recoverSession()
@@ -1203,6 +1276,9 @@ static JSValue js_bt_status(JSContext *ctx, JSValueConst this_val, int argc, JSV
     X("status", js_status, 0) \
     X("stop", js_stop, 0) \
     X("setRect", js_set_rect, 4) \
+    X("setZoom", js_set_zoom, 4) \
+    X("setZoomView", js_set_zoom_view, 4) \
+    X("zoomStat", js_zoom_stat, 0) \
     X("recover", js_recover, 0) \
     X("installAmr", js_install_amr, 1) \
     X("release", js_release, 0) \
