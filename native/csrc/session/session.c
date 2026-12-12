@@ -1802,7 +1802,7 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
                      " max-errors=16");
         }
         vflip[0] = '\0';
-        if (!g_w.use_wayland && dec_rot != 0 && !has_mpp_rot && has_gst_factory("videoflip")) {
+        if (dec_rot != 0 && !has_mpp_rot && has_gst_factory("videoflip")) {
             const char *dir = (dec_rot == 90) ? "90r" : (dec_rot == 180) ? "180" : "90l";
             snprintf(vflip, sizeof(vflip), "videoflip video-direction=%s ! ", dir);
         }

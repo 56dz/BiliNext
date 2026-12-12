@@ -10063,7 +10063,8 @@ export default {
       const s = this.play.session;
       if (!s || s.live || !s.openArgs) return;
       const myGen = this.gen;
-      const nextPortrait = !s.portrait;
+      const prevPortrait = s.portrait === true;
+      const nextPortrait = !prevPortrait;
       const posMs = Math.max(0, Math.floor(this.play.positionMs || 0));
       const wasPaused = this.play.state === 'paused';
       const p = await ensureProfile();
@@ -10085,7 +10086,9 @@ export default {
       const r = await reopenSession(this.makeCtx(myGen), this.play.session, posMs, rect, { transpose: transpose });
       if (this.gen !== myGen) return;
       if (!r || !r.ok) {
+        this.play.session = Object.assign({}, s, { portrait: prevPortrait });
         this.play.note = (r && r.message) || '切换方向失败';
+        this.startPoll(myGen);
         return;
       }
       this._rectKey = rect ? (rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height) : '';
