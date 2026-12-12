@@ -1721,7 +1721,8 @@ import {
   getScreenState,
   screenStateName,
   getBrightness,
-  fitLogicalRect
+  fitLogicalRect,
+  logicalRectToPhysicalRect
 } from '../../services/screen.js';
 // 图标：本地 PNG 走 aiot-vue-cli 的 image 插件 → 产物 images/<md5>.png（见 rollup-plugins/image.js）。
 // 不用 falcon-ui 的 icon 组件：它依赖 font-family: falcon-icons，但包内没有该字体文件（渲染为空）。
@@ -1892,7 +1893,7 @@ import {
   seekValueFromMs, seekRatioFromValue, SEEK_BAR_MAX, SEEK_TRACK_PX, SEEK_HANDLE_PX,
   SEEK_ACTIVE_COLOR, SEEK_TRACK_COLOR, SEEK_HANDLE_COLOR,
   CC_BAND_H, CHROME_LOAD_MS, AUTO_HIDE_MS,
-  snapVideoScale, scaleVideoBox, videoHoleLayout, clampVideoPan,
+  snapVideoScale, scaleVideoBox, videoHoleLayout, clampVideoPan, panToPhysical,
   extractTouchPoint, touchPointerId, pinchDistance, pinchCenter,
   pinchScaleFromPoints, pinchPanFromPoints
 } from '../../services/play_chrome.js';
@@ -3453,6 +3454,9 @@ export default {
     this._zoomBusy = false;
     this._zoomPending = false;
     this._zoomNoteText = '';
+    /* 【3.6.7】可见带：上一次成功下发的带内矩形 + 老 native 没有 setZoomView 的标记 */
+    this._zoomViewKey = '';
+    this._zoomViewUnsupported = false;
     this._loadTimer = 0; // 加载动画定时器（120ms 一帧，只在 loading 期间跑）
     this.mixinMemo = {}; // WBI 密钥会话级缓存（播放与搜索共享）
     this.client = createClient({});
@@ -4738,6 +4742,9 @@ export default {
        * 平面永远停在整列高 —— 字幕 DOM 画在下面被 KMS 平面盖住，
        * 用户看到的就是「字幕键开着却没有字幕，关一下再开才正常」。 */
       this._rectKey = '';
+      /* 【3.6.7】新会话：native 的可见带已在 OPEN 里回到整块面板，
+       * JS 侧的记账一并作废，起播后重新 setZoomView。 */
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       /* 【分P / 合集】起播成功才更新结构：失败时保留旧列表，
@@ -4810,6 +4817,9 @@ export default {
       this._ccAnchor = null;
       this._tickPos = -1;
       this._tickFrames = -1;
+      /* 【3.6.7】新会话的 native 可见带已回到「整块面板」（OPEN 里重置），
+       * 这里把记账作废，起播后第一次布局会重新下发 setZoomView。 */
+      this._zoomViewKey = '';
       /* 【3.6.4】换片必须清掉可信位置，否则新视频开头位置比上一支的末位置小
        * 个几十万毫秒，会被毛刺防护误判成「向后跳」而拒绝更新。 */
       this._lastGoodPos = 0;
@@ -5864,13 +5874,60 @@ export default {
        * 起播高 48 物理像素 —— 起播时画面在控制条上方，一旦字幕开关触发这次重算，
        * 画面就掉到控制条底下去，用户看到「有时覆盖、有时不覆盖」。 */
       const box0 = bandBox(area, { top: b.top, cc: videoReserve(b, p.barOverlay), bar: 0 });
-      const box = scaleVideoBox(box0, this.videoScale, {
-        full: this.ui.side === true,
-        panX: this.videoPanX,
-        panY: this.videoPanY
+      /* 【3.6.6】基准矩形只算一次（fit + 面板偶数对齐），缩放与平移在
+       * **物理像素**上做。
+       *
+       * 旧代码把「放大后的逻辑盒子」又交给 playVideoRectsFor 走一遍 fit：
+       *   · fitLogicalRect 会把视频重新塞进这个更大的盒子（本身没问题），
+       *   · 但 alignPlane16 会把尺寸收进面板、并按 16 网格重排 —— 放大到
+       *     面板大小以后就再也不变了（用户说的「只能缩小、不能放大」），
+       *     16 网格还会让双指过程中画面每次跳 16px（一顿一顿）。
+       * 现在缩放结果直接下发，由 native 的 ZOOM 路径裁到可见带内 +
+       * 用 GstVideoCropMeta 取源画面，中途没有任何重排。 */
+      const fit = playVideoRectsFor(s.width || 640, s.height || 360, p, s.live === true, box0);
+      const isFull = this.ui.side === true;
+      /* 平移按**面板**的 transpose 换算：拖的是平面矩形，手指往右推画面就该
+       * 往右走。直接拿逻辑 panX 当物理 x 的话，270° 面板上手势方向是错的。 */
+      const pan = panToPhysical(this.videoPanX, this.videoPanY, p.transpose);
+      const box = scaleVideoBox(fit.physical, this.videoScale, {
+        full: isFull,
+        panX: pan.x,
+        panY: pan.y
       });
-      const r = playVideoRectsFor(s.width || 640, s.height || 360, p, s.live === true, box);
-      return { physical: r.physical, cropX: 0, cropY: 0 };
+      /* 【3.6.7】可见带：**整块** area（沉浸态=整屏、普通态=中列）在面板里的
+       * 矩形，不是 fit 之后那一小块。缩放时 dest 会越出这个带，native 必须
+       * 按带裁 —— 面板 480 列里 UI 只占 280 列，按面板裁会把大片画面搬到
+       * 屏幕外，可见范围被压缩、平移没到边就撞墙。 */
+      return { physical: box, cropX: 0, cropY: 0, view: this.buildZoomViewRect(area, p) };
+    },
+    /* area（逻辑，带内坐标）→ 面板矩形。y 要补 rowOffset：compositor 把
+     * 936 行的画布放进 960 行面板时可能整体下移 24 行，视频矩形
+     * （playVideoRectsFor）也是这么补的，两处必须一致，否则裁剪框和画面错位。 */
+    buildZoomViewRect(area, p) {
+      const r = logicalRectToPhysicalRect(area, p.logical, p.physical, p.direction);
+      const y = Math.round(r.y) + Math.round(p.rowOffset || 0);
+      return {
+        x: Math.round(r.x) & ~1,
+        y: y & ~1,
+        width: Math.max(2, Math.round(r.width) & ~1),
+        height: Math.max(2, Math.round(r.height) & ~1)
+      };
+    },
+    /* 只在真的变了的时候把可见带发给 native（布局：起播/字幕/沉浸态）。 */
+    async syncZoomView(view) {
+      if (!view || this._zoomViewUnsupported) return;
+      const key = view.x + ',' + view.y + ',' + view.width + ',' + view.height;
+      if (key === this._zoomViewKey) return;
+      try {
+        const res = await player.setVideoZoomView(view.x, view.y, view.width, view.height);
+        if (res && res.ok === false) {
+          if (res.code === 'PLAYER_UNSUPPORTED') this._zoomViewUnsupported = true;
+          return;
+        }
+        this._zoomViewKey = key;
+      } catch (e) {
+        logWarn('[zoom] setZoomView 异常: ' + ((e && e.message) || e));
+      }
     },
     /* 字幕带出现/消失时把新的物理矩形热更新给 kmssink（不再用于全屏）。
      * → true = 样式已下发（或本来就不该下发）；false = native 明确拒绝。 */
@@ -5907,6 +5964,16 @@ export default {
        * native 会走 size_same 分支直接 overlay，不重建管线。 */
       const isSide = tag === 'side-on' || tag === 'side-off';
       const isZoom = tag === 'zoom';
+      /* 【3.6.6】换盒子 = buffer 尺寸跟着变，缩放裁剪作废。这里先归位，
+       * 再去算矩形 —— 否则字幕后画面会带着上一轮的放大倍数和裁剪偏移。 */
+      if (isCc || isSide) {
+        if (this.videoScale !== 1 || this.videoPanX !== 0 || this.videoPanY !== 0) {
+          this.videoScale = 1;
+          this.videoPanX = 0;
+          this.videoPanY = 0;
+        }
+        this.clearPinchState();
+      }
       if (!isCc && !isSide && !isZoom) {
         logWarn('[chrome] 几何恒定，跳过 setVideoRect (' + tag + ')');
         return true;
@@ -5921,6 +5988,9 @@ export default {
       }
       const r = await this.buildVideoRect();
       if (!r) return true;
+      /* 【3.6.7】可见带必须先于矩形/缩放下发：native 的 ZOOM 拿它当裁剪框，
+       * 顺序反了第一次缩放会按上一套布局的带算（差一次上百列的错位）。 */
+      await this.syncZoomView(r.view);
       s.rectPhysical = r.physical;
       /* 【同一个矩形不重复下发】kmssink 的 render-rectangle 是 write-only 属性，
        * 只在 reconfigure（分配 plane）那一刻被读；暂停态每次下发还要额外把管线
@@ -5932,22 +6002,45 @@ export default {
        *     正是这么来的。这里用上一次**成功下发**的物理矩形做短路，点两下等于
        *     一次都不碰 native。 */
       const key = r.physical.x + ',' + r.physical.y + ',' + r.physical.width + ',' + r.physical.height;
-      if (key === this._rectKey) {
+      /* 【缩放不能做矩形短路】缩放/平移可能只改源裁剪（dest 矩形一个像素都
+       * 没变，比如放大后拖动），按矩形短路等于把拖动吃掉。 */
+      if (!isZoom && key === this._rectKey) {
         logWarn('[chrome] rect 未变，跳过下发 (' + key + ') ' + (reason || ''));
         return true;
       }
       try {
-        const res = await player.setVideoRect(
-          r.physical.x, r.physical.y, r.physical.width, r.physical.height);
+        /* 【3.6.6】缩放分两条 native 通道：
+         *   · swScale 机型（X7 Pro / X7）：setZoom —— dest 走 overlay、源走
+         *     crop meta，buffer/caps/管线都不动，所以没有 seek、没有黑屏；
+         *   · waylandsink 机型：同样走 setZoom（sink 认 crop meta，把 source
+         *     矩形交给 wp_viewport），比只改视口尺寸清晰得多；
+         *   · swScale=0 的 kmssink（X6 Pro）：它的 SET_RECT 本来就是 videocrop
+         *     + overlay 的零重建路径，继续用 setRect 保持逐字节兼容。 */
+        const prof = await ensureProfile();
+        const zoomCmd = isZoom && !!(prof && prof.swScale || this.play.useWayland);
+        const send = zoomCmd ? player.setVideoZoom : player.setVideoRect;
+        let res = await send(r.physical.x, r.physical.y, r.physical.width, r.physical.height);
+        if (zoomCmd && res && res.ok === false && res.code === 'PLAYER_UNSUPPORTED') {
+          /* 老 native 没有 setZoom：退回 setRect（慢、会黑一下，但不会没画面） */
+          res = await player.setVideoRect(
+            r.physical.x, r.physical.y, r.physical.width, r.physical.height);
+        }
         if (res && res.ok === false) {
-          logWarn('[chrome] setVideoRect 不支持: ' + (res.code || '') + ' (' + (reason || '') + ')');
+          logWarn('[chrome] ' + (zoomCmd ? 'setVideoZoom' : 'setVideoRect') +
+            ' 不支持: ' + (res.code || '') + ' (' + (reason || '') + ')');
           return false;
         }
-        this._rectKey = key; // 只有成功才记账，失败还能重试
+        if (isZoom) {
+          /* 缩放改变了源裁剪：下一次布局矩形的短路必须失效，否则字幕一开
+           * 就会因为 "矩形没变" 把平面留在放大后的裁剪上。 */
+          this._rectKey = '';
+        } else {
+          this._rectKey = key; // 只有成功才记账，失败还能重试
+        }
         logWarn('[chrome] rect ' + key + ' (' + (reason || '') + ')');
         return true;
       } catch (e) {
-        logWarn('[chrome] setVideoRect 异常: ' + ((e && e.message) || e));
+        logWarn('[chrome] 几何下发异常: ' + ((e && e.message) || e));
         return false;
       }
     },
@@ -6276,6 +6369,7 @@ export default {
       /* 【3.5.28】同 onPlayItem：换片段也是新会话，平面按新 bands 重配过，
        * 上一段的矩形记忆必须失效，否则字幕带的矩形变更会被误判成「没变」。 */
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       this.play.state = 'playing';
@@ -7321,8 +7415,11 @@ export default {
     },
     async scheduleZoomGeometry(immediate) {
       if (this.mode !== 'play') return;
-      const p = await ensureProfile();
-      if (p && p.swScale && !immediate) return;
+      /* 【3.6.6】swScale 机型（X7 Pro）以前在这里直接 return：手势期间一次
+       * 几何都不下发，松手才 seek 重建 —— 用户看到的就是「画面不动 → 黑两三秒
+       * → 突然变一个尺寸」。现在 ZOOM 走 crop meta，不再重建，所以所有机型
+       * 都按同一节拍实时跟随。45ms ≈ 22fps，比手势采样慢一点，但足够跟手，
+       * 又不会把命令队列（64 格）和 videoscale 的帧节奏打满。 */
       if (immediate) {
         if (this._zoomThrottleT) {
           clearTimeout(this._zoomThrottleT);
@@ -7333,11 +7430,15 @@ export default {
         return;
       }
       if (this._zoomThrottleT) return;
+      /* 暂停态没有新帧：crop meta 要等下一帧才上屏，逐帧下发全是无效命令。
+       * 手势期间只更新 JS 侧数字，松手（immediate）再下发一次，由 native
+       * 用 120ms 的 PLAYING 脉冲把新裁剪渲染出来。 */
+      if (this.play.state !== 'playing') return;
       const t = setTimeout(() => {
         this._timers.delete(t);
         this._zoomThrottleT = 0;
         this.flushZoomGeometry();
-      }, 65);
+      }, 45);
       this._zoomThrottleT = t;
       this._timers.add(t);
     },
@@ -7376,6 +7477,7 @@ export default {
       return clampVideoPan(panX, panY, {
         full: true,
         viewportW: vpW,
+        viewportH: boxH,
         boxH: boxH,
         scale: scale,
         fitW: fit.width,
@@ -7464,18 +7566,19 @@ export default {
         this.videoScale = next;
         this.videoPanX = nextPanX;
         this.videoPanY = nextPanY;
-        this.showZoomNote(next, rawOverMax);
-        const needSync = Math.abs(next - this._pinch.lastApplied) >= 0.02 ||
-          Math.abs(nextPanX - this._pinch.lastAppliedPanX) >= 4 ||
-          Math.abs(nextPanY - this._pinch.lastAppliedPanY) >= 4;
+        /* 【3.6.6 无感】手势中不再弹「画面大小 XX%」：那个提示每变一次就
+         * 改 play.note、重排一次 UI，正好落在最需要流畅的那几十毫秒里。
+         * 提示改到松手时给一次（见 _finishVideoTouch）。 */
+        this._pinch.promptFull = this._pinch.promptFull || rawOverMax;
+        const needSync = Math.abs(next - this._pinch.lastApplied) >= 0.008 ||
+          Math.abs(nextPanX - this._pinch.lastAppliedPanX) >= 2 ||
+          Math.abs(nextPanY - this._pinch.lastAppliedPanY) >= 2;
         if (needSync) {
           this._pinch.lastApplied = next;
           this._pinch.lastAppliedPanX = nextPanX;
           this._pinch.lastAppliedPanY = nextPanY;
           this.scheduleZoomGeometry(false);
         }
-      } else if (rawOverMax) {
-        this.showZoomNote(1, true);
       }
     },
     onVideoTE(e) {
@@ -7521,11 +7624,38 @@ export default {
             this.videoPanX = 0;
             this.videoPanY = 0;
           }
-          this.showZoomNote(this.videoScale, promptFull && !isFull && this.videoScale >= 1);
+          /* 只在真的变了大小（或撞到上限）时提示一次：纯拖动不该弹「画面大小 100%」 */
+          if (Math.abs(this.videoScale - startScale) >= 0.01 || promptFull) {
+            this.showZoomNote(this.videoScale, promptFull && !isFull && this.videoScale >= 1);
+          }
           this.scheduleZoomGeometry(true);
           logWarn('[zoom] scale=' + this.videoScale + ' pan=' + this.videoPanX + ',' + this.videoPanY);
+          /* 【3.6.8】现场没有 adb：松手后读一次 native 的缩放路径，只有异常时
+           * 才在提示后面贴后缀（「·仅缩放」「·未生效4」），正常时保持干净。 */
+          const zt = setTimeout(() => {
+            this._timers.delete(zt);
+            this.refreshZoomStat();
+          }, 200);
+          this._timers.add(zt);
         }
       }
+    },
+    /* 【3.6.8】读 native 的缩放路径诊断，异常时补在提示后面。
+     * path 1 = dest + crop meta（正常，什么都不加）
+     * path 2 = 只改 dest（crop-meta 不可用）
+     * path 3 = 没生效（err 位掩码：2 无 buffer 尺寸 / 4 无 crop-meta / 8 无 overlay） */
+    async refreshZoomStat() {
+      try {
+        const st = await player.zoomStat();
+        if (!st || st.ok === false) return;
+        logWarn('[zoom] stat path=' + st.path + ' err=' + st.err +
+          ' buf=' + st.bufW + 'x' + st.bufH);
+        if (st.path === 1 || st.path === 0) return;
+        if (!this._zoomNoteText || !this.play.note) return;
+        const tag = st.path === 2 ? ' ·仅缩放' : (' ·未生效' + (st.err || 0));
+        this._zoomNoteText = this._zoomNoteText + tag;
+        this.play.note = this._zoomNoteText;
+      } catch (e) { /* 老 native 没这个导出：忽略 */ }
     },
     /* 控件收起时顶栏/控制条只剩纯黑占位：点这两条也要能把控件叫回来。
      * 真机反馈「全屏后点下方不出进度条」—— 那 32px 当时既没有进度条、
@@ -8544,6 +8674,7 @@ export default {
       this.ui.side = false;
       this.ui.frame = 0;
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       this._bgClosed = false;
@@ -8624,6 +8755,7 @@ export default {
       this.ui.side = false;
       this.ui.frame = 0;
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._rectDirty = false;
       this._rectPendingReason = '';
       this._bgClosed = false;
@@ -10124,6 +10256,7 @@ export default {
       /* 新会话必须清掉矩形记忆：管线是新建的，平面按 build_pipeline 的盒子
        * 重配过，跟我们上一轮记的 chrome 盒子不一定相同。 */
       this._rectKey = '';
+      this._zoomViewKey = '';
       this._bgClosed = false;
       this._bgPosMs = 0;
       this._bgWasPaused = false;

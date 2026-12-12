@@ -172,6 +172,18 @@ int pb2_session_plane_id(void);
 int pb2_session_sw_scale(void);
 /* 本次会话 videoscale 输出倍率（100 = 与矩形等大） */
 int pb2_session_buf_scale(void);
+/*
+ * 【3.6.8】上一次双指缩放实际走了哪条路（现场没有 adb，只能靠这行字回报）。
+ *   path: 0 = 还没缩放过
+ *         1 = 正常（kmssink = dest + crop meta；waylandsink = 只改 dest，
+ *             由 Weston 裁掉越界部分，视觉等价）
+ *         2 = 降级（crop-meta 不可用：只改 dest，放大到面板边缘为止）
+ *         3 = 什么都没做（没有管线 / 矩形被隐藏 / 拿不到 buffer 尺寸）
+ *   err : 位掩码 1=无管线 2=无 buffer 尺寸 4=无 crop-meta 8=无 overlay
+ *         16=平面被隐藏（键盘避让中）
+ * bw/bh: 本次用到的 buffer 尺寸（0 = 未知）。
+ */
+void pb2_session_zoom_stat(int *path, int *err, int *bw, int *bh);
 /* 1 = 本次会话因音频设备被占而主动降级为无声（画面正常） */
 int pb2_session_audio_off(void);
 /* 1 = 本次会话使用 waylandsink（UI 层可盖在画面上，弹幕由 UI 渲染） */
