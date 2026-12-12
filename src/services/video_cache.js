@@ -15,6 +15,7 @@ export const MAX_CACHE_ITEMS = 120;
 
 let _httpjsonMod = null;
 let _httpjsonTried = false;
+let _resolvedCacheDir = '';
 
 async function loadHttpJson() {
   if (_httpjsonTried) return _httpjsonMod;
@@ -31,6 +32,23 @@ async function loadHttpJson() {
 export function resetCacheNativeForTest(mockMod) {
   _httpjsonMod = mockMod || null;
   _httpjsonTried = !!mockMod;
+  _resolvedCacheDir = '';
+}
+
+/** 运行时获取缓存根目录（优先调用 native httpjson.cacheDir()，不可用时回退 CACHE_DIR） */
+export async function resolveCacheDir() {
+  if (_resolvedCacheDir) return _resolvedCacheDir;
+  const mod = await loadHttpJson();
+  if (mod && typeof mod.cacheDir === 'function') {
+    try {
+      const d = mod.cacheDir();
+      if (typeof d === 'string' && d.charAt(0) === '/') {
+        _resolvedCacheDir = d.replace(/\/+$/, '');
+        return _resolvedCacheDir;
+      }
+    } catch (e) {}
+  }
+  return CACHE_DIR;
 }
 
 /** 构造缓存唯一键（同一稿件不同分 P 各自独立缓存） */
@@ -250,7 +268,8 @@ export async function startVideoDownload(opts) {
   if (!videoUrl || !/^https?:\/\//i.test(videoUrl)) {
     return { ok: false, error: '当前视频无可用下载地址' };
   }
-  const savePath = buildCachePath(bvid, cid, !!audioUrl);
+  const dir = await resolveCacheDir();
+  const savePath = buildCachePath(bvid, cid, !!audioUrl, dir);
   if (!savePath) {
     return { ok: false, error: '无效的视频标识' };
   }

@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -711,6 +712,30 @@ static int is_safe_cache_path(const char *p) {
     return 1;
 }
 
+/* 运行时择优选择缓存根目录：依次检查 /userdisk 与 /userdata，均可用时取剩余空间更大者。 */
+static void pick_cache_dir(char *out, size_t cap) {
+    static const char *const roots[2] = { "/userdisk", "/userdata" };
+    const char *best = NULL;
+    unsigned long long bestAvail = 0;
+    int i;
+    for (i = 0; i < 2; i++) {
+        struct stat st;
+        struct statvfs sv;
+        unsigned long long avail = 0;
+        if (stat(roots[i], &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        if (access(roots[i], W_OK | X_OK) != 0) continue;
+        if (statvfs(roots[i], &sv) == 0) {
+            avail = (unsigned long long)sv.f_bavail * (unsigned long long)sv.f_frsize;
+        }
+        if (!best || avail > bestAvail) {
+            best = roots[i];
+            bestAvail = avail;
+        }
+    }
+    if (!best) best = "/userdata";
+    snprintf(out, cap, "%s/BiliNextCache", best);
+}
+
 static int ensure_cache_dir(const char *savePath) {
     char dir[512];
     const char *slash = strrchr(savePath, '/');
@@ -889,12 +914,14 @@ static int dl_fetch_with_retry(struct dl_job *j, const char *url, const char *he
     return -1;
 }
 
-/* 固定 argv 的 fork + execl 调用 /bin/ffmpeg 无损合并音视频轨为 matroska，不经 shell。 */
+/* 固定 argv 的 fork + execl 调用 ffmpeg 无损合并音视频轨为 matroska，不经 shell。 */
 static int dl_mux_mkv(struct dl_job *j, const char *vpath, const char *apath, const char *outpath) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
         execl("/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+              "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
+        execl("/usr/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
               "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
         _exit(127);
     }
@@ -1213,6 +1240,16 @@ static JSValue js_delete_file(JSContext *ctx, JSValueConst this_val, int argc, J
     return obj;
 }
 
+/* cacheDir() -> string ("/userdisk/BiliNextCache" 或 "/userdata/BiliNextCache") */
+static JSValue js_cache_dir(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    char dir[64];
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    pick_cache_dir(dir, sizeof(dir));
+    return JS_NewString(ctx, dir);
+}
+
 static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JSValue def = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, def, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
@@ -1225,6 +1262,7 @@ static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetPropertyStr(ctx, def, "cancelDownload", JS_NewCFunction(ctx, js_cancel_download, "cancelDownload", 1));
     JS_SetPropertyStr(ctx, def, "fileInfo", JS_NewCFunction(ctx, js_file_info, "fileInfo", 1));
     JS_SetPropertyStr(ctx, def, "deleteFile", JS_NewCFunction(ctx, js_delete_file, "deleteFile", 1));
+    JS_SetPropertyStr(ctx, def, "cacheDir", JS_NewCFunction(ctx, js_cache_dir, "cacheDir", 0));
     JS_SetModuleExport(ctx, m, "default", def);
     JS_SetModuleExport(ctx, m, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
     JS_SetModuleExport(ctx, m, "startPost", JS_NewCFunction(ctx, js_start_post, "startPost", 4));
@@ -1236,6 +1274,7 @@ static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetModuleExport(ctx, m, "cancelDownload", JS_NewCFunction(ctx, js_cancel_download, "cancelDownload", 1));
     JS_SetModuleExport(ctx, m, "fileInfo", JS_NewCFunction(ctx, js_file_info, "fileInfo", 1));
     JS_SetModuleExport(ctx, m, "deleteFile", JS_NewCFunction(ctx, js_delete_file, "deleteFile", 1));
+    JS_SetModuleExport(ctx, m, "cacheDir", JS_NewCFunction(ctx, js_cache_dir, "cacheDir", 0));
     return 0;
 }
 
@@ -1254,6 +1293,7 @@ static JSModuleDef *httpjson_module_load(JSContext *ctx, const char *moduleName)
         JS_AddModuleExport(ctx, m, "cancelDownload");
         JS_AddModuleExport(ctx, m, "fileInfo");
         JS_AddModuleExport(ctx, m, "deleteFile");
+        JS_AddModuleExport(ctx, m, "cacheDir");
         return m;
     }
     return NULL;

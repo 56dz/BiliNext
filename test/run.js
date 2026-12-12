@@ -8152,6 +8152,47 @@ async function main() {
     const delOk = await vc.deleteCachedFile('/userdisk/BiliNextCache/BV1xyz_9.mkv');
     assert.strictEqual(delOk, true);
     assert.strictEqual(deletedPath, '/userdisk/BiliNextCache/BV1xyz_9.mkv');
+
+    // Mock httpjson.cacheDir() 返回 /userdata/BiliNextCache（X7 等无 /userdisk 机型）
+    let receivedPath = '';
+    vc.resetCacheNativeForTest({
+      cacheDir() {
+        return '/userdata/BiliNextCache';
+      },
+      startDownload(vurl, aurl, hdr, path) {
+        receivedPath = path;
+        return 8;
+      }
+    });
+    assert.strictEqual(await vc.resolveCacheDir(), '/userdata/BiliNextCache');
+    const stX7 = await vc.startVideoDownload({
+      videoUrl: 'https://cdn.example/v.m4s',
+      audioUrl: '',
+      bvid: 'BV1x7test',
+      cid: 42
+    });
+    assert.strictEqual(stX7.ok, true);
+    assert.strictEqual(stX7.savePath, '/userdata/BiliNextCache/BV1x7test_42.mp4');
+    assert.strictEqual(receivedPath, '/userdata/BiliNextCache/BV1x7test_42.mp4');
+
+    // 不提供 cacheDir() 时回退 /userdisk/BiliNextCache
+    let fallbackPath = '';
+    vc.resetCacheNativeForTest({
+      startDownload(vurl, aurl, hdr, path) {
+        fallbackPath = path;
+        return 9;
+      }
+    });
+    assert.strictEqual(await vc.resolveCacheDir(), '/userdisk/BiliNextCache');
+    const stFallback = await vc.startVideoDownload({
+      videoUrl: 'https://cdn.example/v.m4s',
+      audioUrl: '',
+      bvid: 'BV1fb',
+      cid: 11
+    });
+    assert.strictEqual(stFallback.ok, true);
+    assert.strictEqual(stFallback.savePath, '/userdisk/BiliNextCache/BV1fb_11.mp4');
+    assert.strictEqual(fallbackPath, '/userdisk/BiliNextCache/BV1fb_11.mp4');
     vc.resetCacheNativeForTest(null);
   });
 
