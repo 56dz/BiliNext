@@ -565,7 +565,36 @@ function readBandPx(ctx) {
 
 // → {ok, session} | {ok:false, stage, message, code?} | {ok:false, stage:'cancel'}
 export async function openVideo(ctx, item) {
-  const rs = await resolveVideoUrl(ctx, item);
+  let rs = null;
+  if (item && typeof item.localPath === 'string' && item.localPath.charAt(0) === '/') {
+    const durMs = Math.max(0, Math.floor(Number(item.durationMs) || (Number(item.durationSec) || 0) * 1000));
+    rs = {
+      ok: true,
+      live: false,
+      url: item.localPath,
+      audioUrl: '',
+      qn: Number(item.qn) || 0,
+      cid: Number(item.cid) || 0,
+      aid: Number(item.aid) || 0,
+      durationMs: durMs,
+      title: item.title || '',
+      width: Number(item.width) || 1280,
+      height: Number(item.height) || 720,
+      fps: Number(item.fps) || HTML5_FPS,
+      up: item.up || '',
+      upMid: Number(item.upMid) || 0,
+      upFace: item.upFace || '',
+      pubdate: Number(item.pubdate) || 0,
+      desc: item.desc || '',
+      part: item.part || '',
+      pages: [],
+      season: null,
+      host: 'local-cache',
+      localCache: true
+    };
+  } else {
+    rs = await resolveVideoUrl(ctx, item);
+  }
   if (!rs.ok) return rs;
   if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
   // 矩形按**稿件真实显示宽高**做信箱适配（竖屏 → 物理竖柱，不再被拉伸成横屏）。
@@ -731,6 +760,8 @@ export async function openVideo(ctx, item) {
        * X6 Pro 真机实测：orig.x=0 → render-rectangle 是 <107,299,240,427>。 */
       rectPhysical: rects.physical,
       deviceProfile: profile.name,
+      localCache: !!rs.localCache,
+      localPath: rs.localCache ? rs.url : '',
       /* 重开用：与本次 OPEN 完全相同的参数（不含 startMs / rect，那两个每次重开都要换）。
        * 进/出全屏走 reopenSession，不再在运行期改平面矩形 —— 见 reopenSession 的注释。 */
       openArgs: openArgs

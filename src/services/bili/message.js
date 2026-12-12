@@ -246,16 +246,44 @@ export async function fetchSessions(client, size) {
   };
 }
 
-export async function fetchSessionMsgs(client, talkerId, sessionType, myMid, size) {
+export function prependOlderMsgs(existing, older) {
+  const cur = Array.isArray(existing) ? existing : [];
+  const add = Array.isArray(older) ? older : [];
+  if (!add.length) return { items: cur.slice(), added: 0 };
+  const seen = {};
+  for (let i = 0; i < cur.length; i++) {
+    const it = cur[i];
+    if (!it) continue;
+    if (it.key) seen['k:' + it.key] = true;
+    if (it.seqno) seen['s:' + it.seqno] = true;
+  }
+  const fresh = [];
+  for (let i = 0; i < add.length; i++) {
+    const it = add[i];
+    if (!it) continue;
+    if ((it.key && seen['k:' + it.key]) || (it.seqno && seen['s:' + it.seqno])) continue;
+    if (it.key) seen['k:' + it.key] = true;
+    if (it.seqno) seen['s:' + it.seqno] = true;
+    fresh.push(it);
+  }
+  return { items: fresh.concat(cur), added: fresh.length };
+}
+
+export async function fetchSessionMsgs(client, talkerId, sessionType, myMid, size, opts) {
   if (!client || !talkerId) return { ok: false, message: '参数无效', items: [] };
-  const r = await client.request(FETCH_MSGS_URL, {
+  const params = {
     talker_id: Number(talkerId),
     session_type: Number(sessionType) || 1,
-    size: size || 30,
+    size: size || 20,
     sender_device_id: 1,
     build: 0,
     mobi_app: 'web'
-  });
+  };
+  const endSeqno = opts && opts.endSeqno ? String(opts.endSeqno).trim() : '';
+  if (endSeqno) {
+    params.end_seqno = endSeqno;
+  }
+  const r = await client.request(FETCH_MSGS_URL, params);
   if (!r || !r.ok) {
     return {
       ok: false,
@@ -264,9 +292,16 @@ export async function fetchSessionMsgs(client, talkerId, sessionType, myMid, siz
       items: []
     };
   }
+  const items = parseSessionMsgs(r.data, myMid);
+  let minSeqno = r.data && r.data.min_seqno != null ? String(r.data.min_seqno) : '';
+  if (!minSeqno && items.length && items[0].seqno) {
+    minSeqno = String(items[0].seqno);
+  }
   return {
     ok: true,
-    items: parseSessionMsgs(r.data, myMid),
+    items: items,
+    hasMore: Boolean(r.data && Number(r.data.has_more) > 0),
+    minSeqno: minSeqno,
     maxSeqno: r.data && r.data.max_seqno != null ? String(r.data.max_seqno) : ''
   };
 }

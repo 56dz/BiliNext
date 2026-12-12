@@ -1,38 +1,31 @@
-# PenBili 实现总纲（写给 AI 读）
+# BiliNext 实现总纲（写给 AI 读）
 
 > 目标读者：下一次接手这个项目的 AI。人类不需要看懂。
-> 读这一份就够，不必先读 README（992 行）与 docs/ 13 篇；那些是「为什么」的取证材料，
-> 本文是「怎么跑起来、改哪里、哪里会炸」的操作链路。
-> 版本基准 **3.6.2**，源码 `PenBili/src`，共 6990 行的单页 `index.vue` 是全部复杂度所在。
-> 文中所有 `文件:行号` 均为真实行号（写作时逐条核过）。工作区根 `D:/Users/Daniel/code/DSH/x6pro/haas-x6pro`。
+> 读这一份就够，不必先读全部历史 `docs/`（那是演进期取证材料）；
+> 本文是「怎么跑起来、改哪里、哪里会炸」的实时操作链路。
+> 版本基准 **BiliNext 1.0.4**（`appid: 8002026120800001`，由 PenBili 3.6.x 演进而来），源码 `BiliNext/src`，共 10750 行的单页 `index.vue` 是全部 UI 与调度的复杂度所在。
+> 文中所有 `文件:行号` 均为当前仓真实行号（v1.0.4 实核）。工作区根 `d:\Users\Daniel\code\antigravity\hassui\x6pro`。
 
 ---
 
-## 0. 三分钟速览（先记这 12 条）
+## 0. 三分钟速览（先记这 14 条）
 
-1. **不是网页应用**。Falcon 是 QuickJS + Weex 方言的 mini-app 运行时，Vue2 语法但组件集只有
-   `div/text/image/scroller/seekbar/hole`，没有 DOM、没有 z-index、没有 CSS 动画。
-2. **视频不在 UI 层**。视频是 DRM/KMS **overlay 平面**（plane 76，zpos 2），zpos 高于 UI 的
-   Esmart0-win0 平面 —— 任何 `<div>` 都盖不到画面上。这是全项目最反直觉、最容易踩的一条。
-3. 因此布局只有一种解法：**画面独占中列整高，控件放左右两列，字幕另占一条真实 UI 像素带**。
-4. 单页应用：只有 `pages/index` 与 `pages/diag` 两个路由，浏览/播放/图文/直播全靠
-   `mode` 字符串状态机在同一个页面里切（`index.vue:1333` data `mode`；赋值点 2722/2786/2876/5750/6311）。
-5. 播放状态机是 `play{state,session,positionMs,frames,note}`（工厂 `idlePlay()` 在
-   `index.vue:1254-1256`），状态 idle/loading/playing/paused/ended/error。
-6. 三个定时器：`_poll`（1000ms 主 tick）、`_ccClock`（250ms 字幕/弹幕钟）、`_loadTimer`
-   （120ms 加载动画）。前两个由 `stopPoll()` 一起清，第三个不归它管。
-7. seek 不是「设个位置」：它是 **拆管线重开 ffmpeg**，代价 505ms 重建 + 550~620ms 首帧。
-   所以有 250ms 前端 debounce + 250ms 原生覆盖式 debounce 两层削峰。
-8. 改视频矩形（`setVideoRect`）在 X6 上**同样要重建管线**（0.4~0.6s 黑屏），所以只有
-   「开/关字幕」和「进出沉浸（只平移不缩放）」两种原因允许下发。
-9. CC 字幕位置不是「当前播放位置」，是 `_ccAnchor{pos,at,frozen}` 的**外推值**，上限 1200ms；
-   没这套外推，1s 一次的 tick 会让字幕一跳一跳。
-10. 弹幕不可能是 DOM —— 它被 **native 烧进 NV12 视频帧**（cairo + freetype 画 ARGB 再 YUV 混合）。
-11. 所有网络请求走 `services/bili/client.js`（wbi 签名 / cookie / csrf 的唯一出口）；
-    POST form 只能走 native `libjsapi_httpjson.so`，因为 `jsapi.http` 会把 data 二次 JSON 序列化。
-12. 构建 `cd PenBili && node ../env/node_modules/aiot-vue-cli/src/cli.js -q -p` 产
-    `8002026110200001.3_6_2.amr`；部署 `tools/deploy.ps1`（adb 在 `../env/adb/adb.exe`）。
-    **用户在上课时设备必须静音：任何操作都不得写音量、不得起播有声内容。**
+1. **不是网页应用**。Falcon 是 QuickJS（20200705）+ Weex 方言的 mini-app 运行时，Vue2 语法但组件集只有 `div/text/image/scroller/seekbar/hole/video`，没有 DOM、没有可靠 `position:absolute`、没有 `z-index`、没有 CSS `@keyframes`。
+2. **双视频输出后端（KMS vs Wayland）**：
+   - **DRM/KMS 后端（`use_wayland=0`，如 X6 Pro）**：视频走 `kmssink` overlay 平面（plane 76 `Esmart1-win0`，zpos 2），**zpos 高于 UI 的 `Esmart0-win0`** —— 任何 `<div>` 都盖不到画面上，弹幕靠 native `dm_overlay.c` 烧进 NV12 帧。
+   - **Wayland 后端（`use_wayland=1`，X7 系列带 Weston 固件）**：`session.c:4086-4099` 拿到 `wl_display`/`wl_surface` 后改走 `waylandsink` subsurface（`rotate=0`），**Falcon UI 层渲染在视频子表面上方** —— 因此可开启 UI 泳道弹幕（`.dm-layer`）、底部叠加字幕条（`.cc-overlay`）、弹出式播放控制条（`.poverlay-bar`）及双指捏合缩放。
+3. **多机型自适应**：不再写死 960×266。`app.js:16-26` 以 `buildProfile({ env: readFalconEnv() }).cfg.width` 调 `setViewPort`，`layout.js` 按视口算出物理像素尺寸；`device_profile.js:520` `ensureProfile()` 在 `$falcon.env.deviceModel` 为空或 `"HaaS UI"` 时进一步调 `player.getHardwareInfo()` 识别 **X6 Pro / X7 Pro / X7 / P5**。
+4. **单页主路由**：`src/app.json` 仅注册 `pages/index` 与 `pages/diag`。推荐 / 热门 / 私信 / 我的 / 设置 / 搜索 / 作者主页 / 图文 / 播放全靠 `index.vue` 的 `tab` 与 `mode`（`browse` / `play` / `article` / `space`）切换；左导航轨 `.nx-rail` 宽 `68px`（`layout.js:21`），配合 `theme.js` 纯黑 OLED 磨砂玻璃主题。
+5. **整页替换弹窗**：无可靠浮层，更新（`upd.visible`）、在线公告（`ann.visible`）、工单反馈（`ticket.visible`）、赞助二维码（`sponsorVisible`）全部采用根节点顶层互斥块整页替换 `.page-body`（`index.vue:12-243`）。
+6. **播放状态机**是 `play{state,session,positionMs,frames,note,useWayland}`（`idlePlay()` 在 `index.vue:1941-1943`），`state` 仅允许 `idle / loading / playing / paused / ended / error`。
+7. **定时器体系**：核心播放有 `_poll`（1000ms 主 tick）、`_ccClock`（250ms 字幕/弹幕钟）均由 `stopPoll()` 统一清理；Wayland UI 弹幕另用 `_dmTimer`（`startDmTimer`）；直播弹幕用 `liveDm.pollTimer`（250ms）。`startLoadingAnim()` 在 v1.0.3 起已空置（`index.vue:3361`），loading 期中列只渲染纯文字 `.play-idle-text`。
+8. **seek 仍是拆管线重建**（`ffmpeg -ss -> matroska FIFO -> mppvideodec`）：前端 250ms debounce（`SEEK_DEBOUNCE_MS=250`）+ native 250ms 覆盖式 debounce（`PB2_SEEK_DEBOUNCE_MS`），端到端体感 800~900ms。
+9. **CC 字幕时间轴**：`_ccAnchor{pos,at,frozen}` + `_ccClock` 250ms 外推（上限 `CC_EXTRAP_MAX_MS=1200`）+ `subtitleText` 提前量 `CC_LEAD_MS=260` + `POS_GLITCH_MS=5000` 毛刺防护。
+10. **键盘避让（DRM 1×1 vs Wayland 屏外平移）**：系统输入法全屏弹出触发 `onHide`，必须用 `imBusy=true` 压住 `teardown`。隐藏视频时，KMS 用 `setVideoRect(0,0,1,1)`（0×0 会回退全屏），**Wayland 下严禁 `1×1`**（会算成 `wp_viewport_set_destination(1,0)` 触发 Weston 致命 `Protocol error` 卡死整机，`session.c:6106-6135` 改为保持 `>=32×32` 移至屏外 `(2000,2000)`）。
+11. **B 站网络与 GitCode 生态**：B 站请求唯一出口 `services/bili/client.js`（WBI 三趟退避、form POST 走 `libjsapi_httpjson.so`）；更新器 `updater.js` 与公告 `announcement.js` 以 **GitCode 为主源**（`dz56dz/BiliNext`、`dz56dz/BiliNext-Announcement`）、GitHub 为备源；工单反馈 `feedback.js` 直推 `dz56dz/BiliNext-Report` Issue 并附带脱敏的近 30 分钟 JS + `/tmp/pb2.log` 日志。
+12. **系统播放器兜底**：`player.js:562-599` 支持拉起系统播放器（`8001661999525016`），拉起前通过隐藏 `<video ref="sysAudioBridge">` 预设蓝牙/扬声器路由。
+13. **native 四个 `.so`**：`libjsapi_player2.so`（进程内 GStreamer 主播放器）、`libjsapi_player.so`（旧兜底）、`libjsapi_httpjson.so`（form POST / 二进制 GET）、`libjsapi_livedm.so`（直播弹幕 TCP/zlib 长连接，v1.0.x 新增）。打包到 `libs/` 及 5 个 SKU 目录（`arm64` / `arm64-y01` / `arm64-y01_1` / `arm64-y02` / `arm64-y02_1`）。
+14. **构建与部署（Windows 坑）**：必须用 **`env\node18\node-v18.20.8-win-x64\node.exe`** 跑 `aiot-vue-cli -q -p`，且构建前先删 `.falcon_`（否则 `EPERM rmdir`）；产物 `8002026120800001.1_0_4.amr` 需同步为 `BiliNext.amr`；单测 `node test/run.js`（377 条）。ALSA `card1 Master`（numid 54）是用户音量权威源，**代码永不写 Master**。
 
 ---
 
@@ -41,1546 +34,433 @@
 ### 1.1 三层图
 
 ```
-┌───────────────────────────────────────────────────────────────────────────┐
-│ L3 页面层  PenBili/src/pages/index/index.vue  （6990 行，唯一复杂文件）      │
-│   · 模板：Vue2 方言（div/text/image/scroller/seekbar/hole）                 │
-│   · 状态：data() 1322 起，computed 1532 起，methods 2244 起（247 个）        │
-│   · 职责：mode 状态机、user 交互、轮询调度、看门狗决策、DOM 文本渲染          │
-│   · 禁止：直接碰 Gst / 直接算 native 参数 / 自己拼 HTTP                       │
-└──────────────────────────┬────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│ L3 页面层  BiliNext/src/pages/index/index.vue（10750 行）+ diag.vue（804行）│
+│   · 模板：Vue2 方言（1-1563 行；顶层整页弹窗 + .page-body 浏览/播放/图文/主页）│
+│   · 状态：data() 2054 起，computed 2364 起，created() 3253 起，methods 3335起│
+│   · 职责：tab/mode 状态机、交互、轮询看门狗、UI 弹幕调度、主题/工单/公告/赞助 UI│
+│   · 禁止：直接碰 Gst / 直接算 native 参数 / 自己拼 B 站或 GitCode HTTP        │
+└──────────────────────────┬─────────────────────────────────────────────────┘
                            │ 只 import 纯函数 + 少量有状态单例
-                           │ （play_session / play_chrome / layout / bili/*）
-┌──────────────────────────▼────────────────────────────────────────────────┐
-│ L2 服务层  PenBili/src/services/**                                          │
-│   play_session.js  会话生命周期：openVideo / seekTo / reopenSession /        │
-│                    readStatus / seekNoteDone / isStreamEnded（纯逻辑，可测）  │
-│   play_chrome.js   几何纯函数：planBands / bandBox / seekGoal / formatClock  │
-│   layout.js        三列尺寸：左 213 / 中 473 / 右 274（960x266 基准）        │
-│   device_profile.js 机型参数 + 逻辑矩形→平面物理矩形（playVideoRectsFor）    │
-│   player.js        薄封装：把 argv 数组塞给 native，解析 JSON               │
-│   bili/client.js   唯一 HTTP 出口：wbi 签名 / cookie / csrf / 双栈重试       │
-│   bili/reply|action|subtitle|danmaku|playurl|player_v2|interactive          │
-│   net.js           jsapi.http（GET）+ native httpjson（form POST / 二进制）  │
-│   screen.js / input.js / storage.js / history.js / updater.js               │
-│   · 职责：可单测的纯逻辑、契约封装、错误归一                              │
-│   · 禁止：读 this / 碰页面状态 / 直接 setInterval                           │
-└──────────────────────────┬────────────────────────────────────────────────┘
-                           │ import 'player2' / import('httpjson') 动态加载
-                           │ 全部调用形如 {ok:true,...} | {ok:false,code,message}
-┌──────────────────────────▼────────────────────────────────────────────────┐
-│ L1 原生层  PenBili/native/csrc/*.so（zig 交叉编译，aarch64-linux-gnu.2.17）  │
-│   libjsapi_player2.so  主实现：进程内 GStreamer，**worker 线程独占 Gst 对象** │
-│   libjsapi_player.so   旧回退（fb0 + aplay），X6 Pro 无 /dev/fb0，仅兜底     │
-│   libjsapi_httpjson.so 原始 form POST + 二进制 GET（绕开 jsapi.http）        │
-│   · 职责：ffmpeg 子进程、管线重建、KMS 平面、ALSA、弹幕烧帧、installAmr      │
-│   · 线程模型：JS 线程只投递命令到队列；worker 消费。**JS 线程从不触碰 Gst**   │
-│     → 所以整条 native 侧不需要锁，也不需要 JS 侧 await 长操作                │
-└──────────────────────────┬────────────────────────────────────────────────┘
+                           │ （play_session / play_chrome / layout / device_profile /
+                           │  bili/* / updater / announcement / feedback / theme）
+┌──────────────────────────▼─────────────────────────────────────────────────┐
+│ L2 服务层  BiliNext/src/services/**                                        │
+│   play_session.js  (1296行) openVideo/reopenSession/seekTo/readStatus/      │
+│                             seekNoteDone/isStreamEnded/waitLanded           │
+│   play_chrome.js    (686行) planBands/bandBox/videoHoleLayout/pinch/seek公式 │
+│   layout.js         (325行) buildLayout / layoutStyles（按视口算物理像素）   │
+│   device_profile.js (557行) 多机型预设(x6p/x7p/x7/p5) + 硬件探测 + 物理矩形  │
+│   player.js         (599行) player2/player 适配器、getHardwareInfo、系统播放 │
+│   theme.js          (230行) 6 套主题色 + 3 档 OLED 磨砂预设 + storage 读写   │
+│   updater.js        (539行) 双源检查更新（GitCode 主 / GitHub 备）+ 下载安装 │
+│   announcement.js   (308行) GitCode 在线公告（系统/普通分类、list/detail）   │
+│   feedback.js       (345行) 工单填表模型 + 30min 日志脱敏 + GitCode Issue 推送│
+│   bili/*                    client(396)/reply(223)/action(197)/subtitle(375)/│
+│                             danmaku(723)/live_danmaku(186)/message(344)/     │
+│                             space(507)/interactive(487)/playurl(270)/…        │
+│   screen.js(889) / input.js(309) / net.js(310) / storage.js(245) /          │
+│   video_settings.js(252) / feed.js(322) / history.js(79) / search_history(59)│
+│   · 职责：可 Node 单测的纯逻辑、契约封装、日志脱敏、错误归一                │
+│   · 禁止：import .vue 页面 / 直接碰 this / 阻塞 QuickJS 主线程               │
+└──────────────────────────┬─────────────────────────────────────────────────┘
+                           │ import 'player2' / 'httpjson' / 'livedm' 动态加载
+                           │ 全部调用返回 JSON/对象：{ok:true,...} | {ok:false,code,error}
+┌──────────────────────────▼─────────────────────────────────────────────────┐
+│ L1 原生层  BiliNext/native/csrc/** → libs/*.so（zig aarch64-linux-gnu.2.17） │
+│   libjsapi_player2.so  主播放器：进程内 GStreamer，worker 线程独占 Gst 对象    │
+│                        jsapi_player2.c(1259) + session/session.c(6929) +   │
+│                        session/cmd.c(1142) + video/dm_overlay.c(1783) 等   │
+│   libjsapi_player.so   旧回退 player.c(4136)                               │
+│   libjsapi_httpjson.so form POST / 二进制 GET httpjson.c(698)（libcurl）     │
+│   libjsapi_livedm.so   直播弹幕 TCP+zlib 长连接 livedm.c(597)                │
+│   · 线程模型：JS 线程投递命令进队列，worker 消费，JS 不触碰 Gst               │
+└──────────────────────────┬─────────────────────────────────────────────────┘
                            │ 子进程 + GStreamer 管线
-        ffmpeg -ss T -c copy -copyts -f matroska → FIFO（**必须 Matroska**）
+     VOD DASH/durl: ffmpeg -ss T -c copy -copyts -f matroska → FIFO
+                    filesrc ! matroskademux ─┬→ queue ! h264parse ! mppvideodec → videorate → [videoscale] → sink
+                                             └→ queue ! aacparse ! faad ! audioresample → alsasink
+     LIVE FLV:      souphttpsrc ! flvdemux → h264parse ! mppvideodec → sink / aacparse ! faad → alsasink
                            │
-   filesrc → matroskademux ─┬→ queue → h264parse → mppvideodec → videorate
-                            │                                    → kmssink(plane 76)
-                            └→ queue → aacparse → faad → audioresample → alsasink
-                           │
-                    ┌──────┴─────────────────────────────┐
-                    ▼                                    ▼
-        DRM/KMS  Esmart1-win0 (zpos 2)        ALSA card1 Master (numid 54)
-        物理面板 480x960, direction=270       权威音量源，**代码永不写它**
+             ┌─────────────┴──────────────────────────┐
+             ▼                                        ▼
+  DRM kmssink (X6P: plane 76, zpos 2)     ALSA card1 Master (numid 54) / A2DP BT
+  或 Wayland waylandsink (X7 Weston)       权威音量源，**代码永不写 Master**
 ```
 
 ### 1.2 层间边界（改代码前先确认自己该改哪层）
 
 | 要做的事 | 该改的层 | 不该碰 |
 |---|---|---|
-| 加一个按钮 / 改文案 | L3 模板 + L3 methods | 服务层 |
-| 改字幕选轨打分 | L2 `bili/subtitle.js` 纯函数 | 模板 |
-| 改 seek 判据 | L2 `play_session.js:seekNoteDone` | 原生 |
-| 改 ffmpeg 参数 / 管线结构 | L1 `native/csrc/session/session.c` | JS |
-| 改接口字段 | L2 + 更新 `api-mock/fixtures/` | 模板 |
-| 改分层高度 | L2 `play_chrome.js:planBands` + L2 `layout.js` | 模板像素 |
+| 加按钮 / 改文案 / 改设置页或弹窗 | L3 模板 + L3 methods + `base.less` | 服务层 |
+| 改设备型号识别 / 屏幕适配参数 | L2 `device_profile.js` + `layout.js` + `feedback.js` | 模板 |
+| 改字幕选轨打分 / seek 判据 | L2 `bili/subtitle.js` / `play_session.js:seekNoteDone` | 原生 |
+| 改 ffmpeg 参数 / Wayland 或 KMS sink 行为 | L1 `native/csrc/session/session.c` | JS |
+| 改接口字段 / 新增 B 站或 GitCode 接口 | L2 (`bili/*` / `updater.js` / `announcement.js` / `feedback.js`) + `test/run.js` | 模板 |
+| 改 UI 像素规则（`px` → `vw`/`vh`） | `src/styles/base.less` + `test/run.js` | 原生 |
 
-**跨层唯一通道是三样东西**：字符串 JSON（native 返回）、argv 数组（JS 传参）、
-和回调事件（`$falcon.on('textEditFinished')` 之类）。
-没有任何共享内存、没有 Promise 桥、没有对象引用穿透。
+**跨层唯一通道**：字符串 JSON（native 返回）、argv 位置参数（JS 传参）、以及 `$falcon.on` 事件（如输入法回调）。没有共享内存或跨线程对象引用。
 
 ### 1.3 数据怎么"跨层"
 
-一次「点卡片起播」的完整跨层路径（这是全项目的标准范式）：
+一次「点卡片起播」的标准跨层路径：
 
 ```
-点击 grid 卡片 (index.vue:242 v-for → onPlayItem)
-  → L3 onPlayItem 2846：++gen、stopPoll、resetExtras、mode='play'、play.state='loading'
-  → L3 this.makeCtx(myGen) 2285：把 {gen, player, bandPx, layout, barOverlay, ccReservePx…}
-     打成一个 ctx 交给服务层（**这是唯一的依赖注入点**）
-  → L2 openVideo(ctx, item) play_session.js:538
-      ① resolveVideoUrl → client.fetchPlayurl → B 站 playurl 接口拿 durl/baseUrl + 宽高
-      ② readBandPx(ctx) 511：向页面要「顶部让位/底部让位」→ 由 bands() 决定
-      ③ bandBox + playVideoRectsFor → 算出平面物理矩形（含 PANEL_X_OFFSET=107）
-      ④ player.openSession(openArgs) → player.js:327
-  → L2 player.js buildOpenArgs 259：16 个位置参数 + deviceArgs 6 个 = 22 个 argv
-  → L1 jsapi_player2.c js_open(15 参)：参数打包成 i64，投递 PB2_CMD_OPEN 到 worker 队列
-  → L1 session.c worker：起 ffmpeg 子进程 → 建 GStreamer 管线 → kmssink 上屏
-  → 回到 L3：每条 tick (1000ms) 调 readStatus → L1 返回 JSON 字符串
-      {state,positionMs,frames,seekPending,videoStallMs,audioBytes,…}
-  → L2 parseNativeJson 归一 → L3 写 play.state / play.positionMs
+点击网格卡片 (index.vue:459/534 → onPlayItem)
+  → L3 onPlayItem (4330)：++gen、stopPoll、resetExtras、cc.on=false、mode='play'、play.state='loading'
+  → L3 this.makeCtx(myGen) (3390-3406)：把 {client,mixinMemo,player,videoSettings,bandPx,cancelled,…}
+       打成 ctx 交给服务层（**唯一依赖注入点**）
+  → L2 openVideo(ctx, item) (play_session.js:567)
+       ① resolveVideoUrl → client.fetchPlayurl / resolveLiveUrl
+       ② await ensureProfile() → device_profile.js (env + getHardwareInfo() + storage 覆盖)
+       ③ bandBox + playVideoRectsFor → 算出物理矩形 rects.physical
+       ④ player.openSession(openArgs) → player.js:327
+  → L2 player.js buildOpenArgs(259, 16参) + deviceArgs(298, 6参) + logicalW/H = 24 个位置参数
+  → L1 jsapi_player2.c js_open：打包进队列投递 PB2_CMD_OPEN
+  → L1 session.c do_open(4050+)：探测 use_wayland（Weston vs KMS），起 ffmpeg + Gst 管线
+  → 回到 L3：startPoll(myGen) (6259) 每 1000ms 调 readStatus → parseNativeJson + num() 归一
+       → 回写 play.state / play.positionMs / play.frames / play.useWayland
 ```
 
-**注意 ①**：`makeCtx`（`index.vue:2285-2301`）是页面把「自己」暴露给服务层的最小面。
-服务层永远不 import 页面。想加一个服务层需要的页面数据，就往 ctx 里加一个 getter，
-不要反过来让服务层 import 页面 —— 否则 `test/run.js`（320 条 Node 单测）立刻挂。
+**两条铁律**：
+1. `makeCtx`（`index.vue:3390-3406`）是 L3 暴露给 L2 的唯一依赖注入点。L2 绝不 import `.vue` 页面，否则 `node test/run.js`（377 条 Node 单测）立刻挂。
+2. native 返回的所有数值/状态都有旧版缺字段或哨兵值（如 `videoStallMs = -1`）。L2 `play_session.js:readStatus`（871-989）统一经过 `num()` / `numSigned()` / `numLatency()` / `normalizeState()` 归一，页面只读 `readStatus` 的产出。
 
-**注意 ②**：native 返回的一切都是**字符串**，且老版本 (v1) 缺字段。
-所有读 native 字段的地方都写 `num(x, 默认值)`（`play_session.js:43`），不要直接 `st.xxx > 0`。
-真机上 `videoStallMs` 在 v1 里根本没有，直接比较会得到 `undefined > 8000 === false`，
-看门狗永不触发（这正是 `session.c:6263` 注释记录的那次事故）。
+### 1.4 物理渲染约束：DRM overlay vs Wayland subsurface
 
-### 1.4 最反直觉的约束：视频是 overlay 平面，UI 文字盖不上去
-
-这是整个项目所有「奇怪布局」的总根源，务必先信这条再读代码。
-
-**物理事实**（真机可验证）：
-
-- X6 Pro 面板 `/dev/dri/card0`，两个 plane：
-  - `Esmart0-win0` = Falcon UI 的 framebuffer 平面（zpos 0/1）
-  - `Esmart1-win0` = kmssink 视频平面（**zpos 2，在 UI 之上**）
-- 验证命令：`grep -a 'Esmart1-win0' -A9 /sys/kernel/debug/dri/0/summary`
-- 逻辑坐标系 (x,y) 与面板坐标互换：实际 (x,y) → 面板列 `yoffset+y`、面板行
-  `cfg.width-(x+w)`；`PANEL_X_OFFSET=107`（`native/csrc/session/session.c`）
-
-**推论链**（每一条都在代码里有痕迹）：
-
-1. 视频矩形内**不能有任何 UI 文字**，包括「加载中」「弹幕」「标题」。
-   → 所以播放页控件全在左右两列（`base.less:1-37` 顶部铁律；`index.vue:1014` 附近）。
-2. 「浮层」不存在 —— 没有可靠 `position:absolute`/z-index。
-   → 互动选项面板 `index.vue:620-664`、收藏夹 `666-687`、评论详情 `720-741` 一律
-   **整栏替换**（同时用互斥 v-if 而不是 v-else 链，见 §10）。
-3. 字幕必须**占真实 UI 像素**：`bands.cc = 18`，视频洞从 250 缩到 232。
-   代价是开关字幕要改视频矩形 → 重建管线 → 0.4~0.6s 黑屏（§8）。
-4. 字幕带「有没有内容」都必须渲染（`ccBarVisible` 只看 `bands.cc > 0`，
-   `index.vue:1786-1788`）。否则 falcon 不主动清屏，上一屏的像素会从那条缝漏出来。
-5. 键盘避让只能把平面缩到 **1x1**（`index.vue:5554-5570`）：
-   缩到上半部仍会压住键盘某块；`w=h=0` 会被 kmssink 当成「未设置」回退全屏盖死键盘
-   （`session.c:5526-5536` 有实测表）。
-6. 弹幕要「浮在画面上」只剩一条路：**把像素烧进视频帧**。
-   → `native/csrc/video/dm_overlay.c`，dlopen 系统 cairo + freetype 画 ARGB，
-   再与 NV12 帧做 YUV 混合（UV 只在 2×2 采样点写）。
-7. 退出播放时不能只 v-if 关掉左右列：`holeVisible` 为真时根节点套 `.page-live`
-   （背景透明让 KMS 透出来），右列一旦不渲染那 274px 就露出上一屏 fb 残留
-   → 所以有 `index.vue:848` `.pright-fill` 空占位（注释 841-847 记录了这个用户反馈）。
-
-**一句话判据**：只要你想「在画面上画点什么」，先问自己「这块像素是不是视频矩形内」。
-是 → 这条路走不通，改成「让出一块 UI 像素」或「烧进帧」。
+1. **X6 Pro（DRM/KMS `use_wayland=0`）**：`/dev/dri/card0` 上 `Esmart0-win0` 是 Falcon UI，`Esmart1-win0`（plane 76，zpos 2）是视频平面。视频**绝对盖在 UI 之上**。因此：
+   - 控件只能在左右两列（`.pleft` / `.pright`）；
+   - `<video class="video-hole">` 只是 UI 挖洞占位，点击必须同时绑在 `.pvideo` 与 `.video-hole` 上（`index.vue:1004,1011`）；
+   - 没有可靠浮层，所有覆盖面板与弹窗全走互斥 `v-if` 整栏/整页替换；
+   - 沉浸占位（`.pside-clear` 279/1099）和直播右列（`.pright-fill` 1356）必须保持实色占位像素，否则 Falcon 不主动清屏会透出上一屏 fb 残留。
+2. **X7 / Wayland 固件（`use_wayland=1`）**：`session.c:4086-4099` 获取到 Weston `wl_display` 与 `wl_surface` 后使用 `waylandsink` 子表面（Weston 已旋转面板，故 `g_w.rotate=0`）。UI 层画在视频之上，`index.vue:2702-2770` 据此开放了 `.dm-layer`（`dmUiVisible`）、`.cc-overlay`（`ccOverlayVisible`）和 `.poverlay-bar`（`popupBarVisible`），并通过 `overlayHoleLayout` 扣减下方叠加高度让出 UI 区域；同时支持双指捏合缩放/平移。
+3. **关键兼容性差异**：DRM 隐藏平面用 `1×1`（`0×0` 会回退全屏），**Wayland 隐藏平面严禁 `1×1`**（必须保底 `>=32×32` 并移到 `(2000,2000)`，见 §7.4 与 §11.1）。
 
 ---
 
 ## 2. index.vue 分区地图
 
-这是改代码时最常用的索引。行号是模板/脚本的真实起始行。
+> 总行数：10750 行（`<template>` 1-1563，`<script>` 1565-10744，`<style>` 10746-10750）。
 
-### 2.1 模板大块（`<template>` 1 行起，`</template>` 前共 962 行）
+### 2.1 模板大块（`<template>` 1-1563 行）
 
 | 行号 | 区块 | 职责 | 备注 |
 |---|---|---|---|
-| 4 | 根 div `:class="holeVisible && !upd.visible ? 'page page-live' : 'page'"` | 透明/不透明两态 | `.page-live` 透明是为了露出 KMS 平面 |
-| 9 | **更新弹窗** `v-if="upd.visible"` | 整页替换（不是浮层） | 5-8 行注释解释为什么不能浮层 |
-| 75 | `.page-body` `v-else` | 正常页面容器 | |
-| 77 | **浏览态左栏** `.bar` `v-if="mode==='browse'"` | logo + 5 个 tab 循环 + statusText | 宽 76 |
-| 95 | **播放态左列** `.pleft` `v-if="mode==='play'"` | 宽 213，四段：信息卡/进度条/控制条/三连 | |
-| 106 | `.pside-fill` 沉浸占位 | 继续占像素，不能删 | 透明会透 fb 残留 |
-| 108 | `.pleft-info` | 109 返回键 / 112 标题 / 116 UP 行 / 130 pnote 状态行 | |
-| 138 | `.pright-bar`（历史类名） | 左列常驻进度条：139 当前时间 / 145 **原生 `<seekbar>`** / 161 总时长 | 3.5.30 起换原生控件 |
-| 176 | `.pleft-ctrl` | 177 播放键 / 180 −10s / 183 +10s / 191 字幕键(`v-if="ccHasTracks"`) / 197 弹幕键 | 宽 34 |
-| 204 | `.pleft-btns` | 205 点赞 / 209 投币 / 213 收藏（直播态隐藏） | 宽 74 |
-| 225 | **图文态左栏** `.ibar` `v-else-if="mode==='article'"` | 返回 + 评论开关 + 时间 | 宽 64 |
-| 238 | 浏览内容 `.content` | 884 宽 | |
-| 240 | 推荐/热门 `scroller` | 241 `.grid`；242 `v-for currentItems` → `onPlayItem` | |
-| 263 | **搜索区** | 265 `.searchbar` @click=onOpenInput | |
-| 271 | 搜索类型三分栏 | 视频/图文/直播，切换零请求 | 各类型独立缓存 |
-| 282 | 搜索结果网格 | 视频/图文/直播同款卡片 | |
-| 300 | 直播列表 | 点击直连 B 站 FLV，本机 MPP 硬解 | |
-| 327 | **我的** | 登录态/播放历史/自检入口；`mineView==='qr'` 切扫码 | |
-| 362 | 关于 | GitHub / 协议 / 免责 | |
-| 388 | **设置页** | 3.5.32 从「我的」拆出 | |
-| 404 | CC 字幕设置 | 开关与语言都靠「点击轮转」（无下拉） | |
-| 443 | 弹幕设置 | 同上，模式四档 + 字号三档 | |
-| 488 | 检查更新 | 手动检测，弹窗只有 2 个按钮 | |
-| 499 | 扫码视图 | 二维码水平居中（左右等宽弹力列夹持） | |
-| 537 | **播放态中列** `.pmid` | 宽 473，`:style="midStyle"` | 只有两段：视频洞 + 字幕带 |
-| 559 | `.pstage` 舞台 | 560 `.pvideo` `:style="videoBoxStyle"` @click=onVideoTap | |
-| 563 | `<hole v-if="holeVisible">` | **视频平面上的透明占位，自身也绑 click** | falcon 点击不一定冒泡 |
-| 567 | `.play-idle` `v-else` | 568 小电视 / 574 三个跳点 / 579「正在加载视频…」 | |
-| 596 | **CC 字幕带** `v-if="ccBarVisible"` `:style="ccBarStyle"` | 597 `<text class="cc-text">{{subtitleText}}</text>` | 高 18 |
-| 613 | **播放态右列** `.pright` `v-if="mode==='play' && !isLivePlay"` | 宽 274 | |
-| 619 | `.pside-fill` 沉浸占位 | 同上 | |
-| 627 | **互动选项面板** `v-if="!ui.side && interact.visible"` | 628 头 / 632 体 / 648 脚（回退/重播本段/字幕/收起） | 整栏替换 |
-| 666 | **收藏夹覆盖** `v-if="!ui.side && !interact.visible && favOverlay"` | 667 头 / 668「‹ 退出」/ 675 `v-for favFolders` | 整栏替换 |
-| 689 | **评论区（默认）** `v-if="!ui.side && !interact.visible && !favOverlay"` | | |
-| 698 | `.ep-tabs` 页签 | 评论 / 分P / 合集 —— **三个独立 v-if** | 不是 v-else-if 链 |
-| 712 | `.pright-body` → 713 `scroller.side-scroll` | | |
-| 720 | **评论详情** `v-if="replyDetail"` | 返回 / 头像昵称时间 / 全文 / 子回复 `slice(0,replyOpen.shown)` | 整栏替换 |
-| 742 | `v-else`：简介 + 评论列表 | | |
-| 752 | `.desc-box` @click=onDescTap | 753 正文（`descOpen ? 'desc-text' : 'desc-text desc-text-fold'`）/ 754 提示 | 折叠靠 `lines:4` |
-| 757 | `v-for="rp in replies"` | 760 `.reply-item` @click=openReplyDetail(rp) | |
-| 772 | 「加载更多评论」 | | |
-| 783 | **输入框** | 互动收起态时整行换成「‹ 显示本段互动选项」 | |
-| 791 | `.pinput-box` @click=onComposeReply + 「发送」@click=onSendReply | | |
-| 805 | 分P 列表 `scroller` `v-if="epTabNow==='pages'"` | | |
-| 821 | 合集列表 `scroller` | 扁平行（节标题 + 集混排） | 见 §10 |
-| 848 | **直播态右列占位** `.pright-fill` `v-if="isLivePlay"` | 补 274px 底色，防 fb 残留 | 841-847 注释 |
-| 851 | **图文正文** `.astage` `v-if="mode==='article' && !commentsOpen"` | 852 `scroller.art-scroll` | 896 宽 |
-| 888 | 图文评论面板 `.comments-col` `v-if="mode==='article' && commentsOpen"` | 896 宽盖住正文 | |
-| 906 | 图文评论详情 `template v-if="replyDetail"` | 与播放页同一套交互 | |
+| 4 | 根 `div` | `:class="holeVisible && !upd.visible && !ann.visible && !ticket.visible && !sponsorVisible ? 'page page-live' : 'page'"` | 四个整页弹窗任一打开时取消 `.page-live` 透明 |
+| 7 | `<video ref="sysAudioBridge">` | 零尺寸系统播放器音频路由桥 | 调 `setAudioDeviceType(type, mac)` |
+| 12 | **更新弹窗** `v-if="upd.visible"` | 整页替换 `.upd` | 自动检测 4 按钮（GitCode/GitHub 直连），手动 2 按钮 |
+| 77 | **在线公告弹窗** `v-else-if="ann.visible && ..."` | `viewMode==='list'` 全部公告列表 / 详情分页 | 数据源 `dz56dz/BiliNext-Announcement` |
+| 158 | **工单反馈弹窗** `v-else-if="ticket.visible"` | 填表卡片 `.tk-card`（机型/频率/问题描述*/步骤/预期/实际/连接设备） | 提交至 `dz56dz/BiliNext-Report` Issue |
+| 224 | **赞助开发者弹窗** `v-else-if="sponsorVisible"` | `.sp-card` 展示裁剪后的纯白底微信赞赏二维码 `sponsor_qr.png` | `spQrPx` 动态按视口高算 |
+| 243 | **正常页面容器** `.page-body` `v-else` | 包裹全部常态视图 | |
+| 245 | **浏览态左导航轨** `.nx-rail` `v-if="mode==='browse'"` | 68px 磨砂轨：logo + `rcmd/hot/msg/mine/setting` + 私信红点 | `layout.js:NAV_WIDTH_NEXT=68` |
+| 268 | **播放态左列** `.pleft` `v-if="mode==='play'"` | `.pside-clear` 沉浸占位(279) + 信息卡(283) + 控制条(326) + 三连(343) / 直播简化控制(358) | 含「系统播放」键(288) |
+| 376 | **图文态左栏** `.nx-rail` `v-else-if="mode==='article'"` | 返回 + 评论开关 + 统计计数 | |
+| 399 | **作者主页左栏** `.nx-rail` `v-if="mode==='space'"` | 返回 + 刷新 + 顶部跳转 | 与「我的」统一 Bento 风格 |
+| 412 | **浏览内容区** `.nx-content` `v-if="mode==='browse'"` | 宽度 `contentNext` | 以下按 `tab` 分支： |
+| 414 | ├ `tab==='rcmd'` | 顶部磨砂搜索栏 + `.nx-feedback-btn` 工单反馈(423) + 视频/图文/直播三分栏 + 4 列磨砂网格(459) + 搜索历史 | |
+| 505 | ├ `tab==='hot'` | 热门头栏 + 工单反馈按钮(514) + 热门 4 列网格(534) | |
+| 564 | ├ `tab==='msg'` | 私信双栏：会话列表 + 聊天流 + 输入发送（`message.js`） | |
+| 639/750 | ├ `tab==='mine'` | 个人 Bento 页：资料/统计/退出确认(750) + 云端历史/动态/投稿 | 登录弹窗在 `qr` 视图 |
+| 767 | ├ `tab==='setting'` | 左分类 `.nx-set-cats` + 右详情 `.nx-set-body`；分类顺序：**`app` 关于与更新(769)** → `theme`(773) → `video`(777) → `danmaku`(781) | **默认选中 `app`**；`app` 首条为赞助入口(790)，含检查更新(797)/公告(804)/自检(811)/登录态(818) |
+| 944 | └ 扫码登录 `.qr-wrap` | 二维码矩阵居中 + 倒计时/刷新按钮 | `(tab==='mine' && mineView==='qr') \|\| tab==='qr'` |
+| 983 | **播放态中列** `.pmid` `v-if="mode==='play'"` | `.pstage` 1003 → `.pvideo` 1004 → `<video class="video-hole">` 1011 / `.dm-layer` 1015 / `.cc-overlay` 1025 / `.poverlay-bar` 1028 / `.play-idle` 1060 / `.cc-bar` 1076 | |
+| 1093 | **播放态右列** `.pright` `v-if="mode==='play' && !isLivePlay"` | `.pside-clear` 1099 / 互动面板 `interact.visible` 1109 / 收藏夹 `favOverlay` 1149 / 评论+分P+合集 1172（三独立 `v-if`） | 含回复点赞、展开简介(1250)、输入框(1285) |
+| 1356 | **直播态右列占位** `.pright-fill` `v-else-if="isLivePlay"` | 补足右列底色防残留（沉浸态切换 `.pside-clear` 1355） | |
+| 1359 | **图文正文与评论侧栏** | `.astage` 1359（雾灰阅读纸张）+ `.comments-col` 1398（`commentsOpen` 打开时并排 274px 评论栏） | |
+| 1472 | **全屏独立弹幕层** `.dm-layer` | `v-if="dmUiVisible && ui.side"` 置于三列之后，铺满视口宽 | 依赖三列 `<video>` 把主 surface 清透 |
+| 1484 | **作者主页内容区** `.nx-mine-wrap` `v-if="mode==='space'"` | 左栏资料/粉丝/关注 + 右栏动态/投稿/收藏列表 | |
 
-### 2.2 data 顶层字段（`data()` 1322，返回 1328-1530）
+### 2.2 `data()` 顶层字段（`2054-2363`）与实例字段（`created() 3253-3334`）
 
-按前缀分组，找状态时直接按组搜：
-
-| 前缀/字段 | 行号 | 结构 |
+| 行号 | 字段 / 组 | 结构与用途 |
 |---|---|---|
-| `L` | 1329 | `layoutStyles(layoutFor(w,h))` 产出的内联样式对象（`L.playLeft/L.pmid/L.num...`） |
-| `tabs` / `searchTypes` / `tab` / `mode` | 1330-1333 | 导航态；`mode` ∈ browse/article/play |
-| `rcmdItems` / `hotItems` | 1334-1335 | 推荐/热门列表 |
-| `searchType` / `searchResults{video,article,live}` / `searchPages` / `searchNoMoreMap` | 1337-1340 | 搜索三分栏独立缓存 |
-| `hotPn` / `hotNoMore` / `hotMorePn` / `moreNoMore` | 1341-1344 | 分页 |
-| `keyword` / `loading` / `statusText` | 1345-1347 | 界面级 |
-| `replyCtx{oid,type}` | 1349 | **评论区上下文**（视频 aid + type） |
-| `article{...}` | 1351 | 图文正文 |
-| `history` / `buvidShort` / `seekStepSec` | 1352-1354 | |
-| **`play`** | 1355 | `idlePlay()` = `{state,session,positionMs,frames,note}` |
-| **`ui{chrome,frame,side}`** | 1360 | chrome=控件显隐；frame=加载动画帧；side=沉浸态 |
-| `mineView` / `profile` / `profileStatus` / `qr{...}` | 1362-1365 | 我的页 |
-| `replies` / `replyPage` / `replyNoMore` / `replyLoading` / `replyStatus` / `replyCount` | 1367-1372 | 主楼列表 |
-| **`replyOpen{root,items,shown,page,noMore,loading}`** | 1374 | 评论详情里的子回复分页 |
-| `replyDetail` | 1378 | 当前详情评论对象（null=列表态） |
-| `descOpen` | 1381 | 简介展开态 |
-| `commentsOpen` | 1383 | 图文页评论面板开关 |
-| `favOverlay` | 1385 | 收藏夹覆盖层 |
-| `ep{tab,switching,note,pageIndex,pages,season}` | 1394 | 分P/合集 |
-| **`act{like,coin,fav,status,busy,likeCount,coinCount,favCount}`** | 1403 | 三连状态 |
-| `favFolders` / `favStatus` | 1404-1405 | 收藏夹列表 |
-| `appVersion` / `seekDragMs` / `cinText` / `videoSettings` | 1414-1423 | |
-| **`cc{on,lan,keepOnSegment,tracks,cues,lanDoc,status,loading,posMs,cid,req,dead}`** | 1427 | CC 字幕全状态 |
-| **`dm{mode,size,segIdx,list,cache,seen,status,loading,ready,fed,native,failIdx,failCount}`** | 1456 | 弹幕 |
-| **`interact{active,visible,busy,bvid,graphVersion,edgeId,cid,node,vars,choices,history,step,status,countdown,leaf,noBacktracking,baseItem,segment,pending,autoJump,pauseVideo,leadMs,questionMs,waiting,dismissed}`** | 1479 | 互动视频 |
-| `upd{visible,mode,source,stage,message,release,lines,tip,busy}` | 1518 | 更新 |
+| 2061-2088 | 导航与列表状态 | `L`(layoutStyles), `tabs`, `searchTypes`, `tab:'rcmd'`, `mode:'browse'`, `rcmdItems`, `hotItems`, `searchType`, `searchResults{video,article,live}`, `keyword`, `searchHistory`, `loading`, `statusText`, `replyCtx`, `article`, `history` |
+| 2089 | **`play`** | `idlePlay()` = `{ state, session, positionMs, frames, note, useWayland }` |
+| 2094-2097 | 视图与缩放 | `ui:{chrome,frame,side}`, `videoScale:1`, `videoPanX:0`, `videoPanY:0` |
+| 2099-2102 | 我的/登录 | `mineView:'info'`, `profile`, `profileStatus`, `qr` |
+| 2104-2128 | 评论/简介/收藏 | `replies`, `replyPage`, `replyOpen`, `replyDetail`, `replyLikeBusy`, `replyLikeTip`, `descOpen`, `commentsOpen`, `favOverlay` |
+| 2137-2166 | 选集/三连/画质 | `ep{tab,switching,note,pageIndex,pages,season}`, `act`, `favFolders`, `appVersion`, `seekDragMs`, `cinText`, `videoSettings` |
+| 2170 | **`cc`** | 字幕全状态（`on,lan,keepOnSegment,tracks,cues,lanDoc,status,loading,posMs,cid,req,dead,chain`） |
+| 2201 / 2224 | **`dm` / `liveDm`** | 弹幕模式/字号/分片缓存/`uiLanes`/`uiAreaH`；直播弹幕连接 `roomid/connId/connected/baseAt` |
+| 2235 | **`interact`** | 互动视频全状态（`active,visible,bvid,graphVersion,edgeId,cid,choices,history,countdown,dismissed,…`） |
+| 2274 / 2287 | **`upd` / `ann`** | 更新弹窗与在线公告弹窗状态（`ann.viewMode: 'list'|'detail'`） |
+| 2297-2314 | **`ticket` / `sponsorVisible`** | 工单填表对象（含 `deviceModel,modelPicked,boardModel,osBuild,connectedDevice,description,steps,expected,actual,frequency,sending,status`）+ `sponsorVisible:false` |
+| 2316-2356 | 主页 / 主题 / 设置 / 私信 | `mySpace`, `space`, `themeId:'pink'`, `frostId:'standard'`, `colorMode:'dark'`, **`settingsCat:'app'`**, `msgSessions/activeMsgKey/msgItems/msgDraft` |
+| **实例字段** | `created()` `3253-3334` | `gen`, `_timers`, `_intervals`, `_poll`, `_ccClock`, `_ccAnchor`, `_tickPos/_tickFrames`, `_lastGoodPos`, `_rectDirty/_rectPendingReason/_rectKey`, `_tapAt/_tapT`, `_pinch*`, `_zoom*`, `_seekDebounceT/_seekNoteAt/_seekFrames0/_seekNoteTarget/_seekSawPending`, `_noFrameAt`, `_livePlayed/_liveReconnectLogged`, `_keepOn/_bgPaused/_bgClosed`, `imBusy` |
 
-**非 data 的实例字段**（`created()` 2179-2243 里手工挂的，模板里看不到但极重要）：
+### 2.3 `computed` 与 `methods` 快速索引
 
-| 字段 | 行号 | 用途 |
-|---|---|---|
-| `gen` | ~2196 | **会话代号**。任何异步回来先比 `this.gen !== myGen` 就丢弃 |
-| `_timers` / `_intervals` | ~2194 | 所有 setTimeout / setInterval 句柄的登记簿（teardown 统一清） |
-| `_poll` / `_ccClock` / `_loadTimer` | 2190-2198 | 三个定时器句柄 |
-| `_ccAnchor` | ~2197 | `{pos,at,frozen}` 字幕锚点（见 §6） |
-| `_tickPos` / `_tickFrames` | ~2199 | 上一次 tick 的位置/帧数（判"卡住"） |
-| `_seekDebounceT` / `_seekNoteAt` / `_seekFrames0` / `_seekNoteTarget` / `_seekSawPending` | 2200-2204 | seek 五件套（见 §5） |
-| `_rectDirty` / `_rectPendingReason` / `_rectKey` | ~2206 | 矩形下发状态机（见 §8） |
-| `_tapAt` / `_tapT` | ~2208 | 单击/双击仲裁 |
-| `_avRecoverAt` / `_avRecoverCount` / `_noFrameAt` | ~2210 | 看门狗配额 |
-| `_dmArmAt` | 3238 用 | 弹幕 2s 节拍 |
-| `imBusy` | — | 系统输入法期间置真，**压住 onHide 的 teardown** |
-
-### 2.3 computed 关键项（1532 起）
-
-| 行号 | 名称 | 作用 | 看它就懂什么 |
-|---|---|---|---|
-| 1589 | `searchItems` | 当前搜索类型的结果列表 | |
-| 1596 | `stateLabel` | idle/playing… 的中文标签 | 1600 loading 返回 '…' |
-| 1611 | `holeVisible` | `mode==='play' && (playing‖paused‖ended)` | **决定视频洞是否"挖开"** |
-| 1616 | `idleText` | 无画面时的占位文案 | 直播 ended 说「直播已结束」 |
-| 1666 | `isLivePlay` | `play.session.live === true` | 全项目用它做直播分支 |
-| 1675 | `ccHasTracks` | 先判 `cc.dead`，再 `tracks.length ‖ loading` | **决定字幕键在不在** |
-| 1682 | `ccLangOptions` | 语言候选（按 lan 去重计数） | |
-| 1685 | `ccActive` | `cc.on && cues.length>0 && !isLivePlay && mode==='play'` | 决定 18px 让不让 |
-| 1692 | `ccOwned` | `cc.cid === play.session.cid` | 防串台：上一支的字幕不许画 |
-| 1711 | `midW` | 中列宽（`L.play.mid`，全屏也不变） | |
-| 1737 | **`bands`** | `planBands({totalH, chrome:true, cc:ccActive, live, full:false, ccFull:true, topH:0, ccH:18, barH:0})` | 见 §8 |
-| 1765 | `stageStyle` | 中列舞台样式 | |
-| 1773 | `seekTrackW` | 进度条轨道宽 | |
-| 1786 | `ccBarVisible` | `bands.cc > 0`（**不看有没有台词**） | 见 §10 坑 |
-| 1794 | `ccSettingHint` | 字幕设置页那行解释 | |
-| 1827 | `pnoteText` | `play.note || act.status` | 左列状态行唯一来源 |
-| 1834 | `videoBoxStyle` | `{width:midW, height:bands.video}` | 必须与 buildVideoRect 逐像素一致 |
-| 1840 | `ccBarStyle` | `{width:midW, height:bands.cc}` | |
-| 1846 | `rightBarStyle` | 右列顶部常驻进度条样式 | 不参与 bands |
-| 1858 | `barSlots` | 控制条分槽 | |
-| 1872 | `ccBtnVisible` | 字幕键可见性 | |
-| 1875/1881 | `playCurText` / `playDurText` | 时间文案 | |
-| 1886 | `loadAnim` | `loadingFrame(ui.frame)` | |
-| **1892** | **`subtitleText`** | `if(!ccActive‖!ccOwned) ''; if(_seekNoteAt>0) ''; return cueAt(cues, cc.posMs)` | 见 §6/§11 |
-| 1905 | `ccStatusLine` | 设置页状态行 | |
-| 1911/1918 | `interactChoices` / `interactDefault` | 互动选项 | |
-| 1969 | `interactTitle` | 互动面板标题 | |
-| 1974 | `timeText` | | |
-| 1989 | `hasLogin` | `profile.isLogin` | |
-| 1998 | `ic` | 图标映射（`ic.like` 等，**图标对象必须放 computed**） | |
-| 2018-2025 | `ibarTimeCur/Dur` | 图文页时间 | |
-| 2034-2057 | `seekBarMax/Value/ActiveColor/TrackColor/HandleColor/TrackPx/HandlePx` | 原生 seekbar 属性 | 7 个 computed 而非一个方法（见 §10） |
-| 2061 | `playDesc` | `session.desc` | |
-| 2074 | `hasDesc` | trim + 过滤纯标点（`DESC_PLACEHOLDER_RE` 1175） | 3.6.0 起没简介整块不渲染 |
-| 2089-2176 | `epHasPages` … `epSeasonRows` | 分P/合集 | `epSeasonRows` **扁平化**（2143-2160） |
-
-### 2.4 methods 分组索引（2244 起，共 247 个）
-
-只列会改状态/会被别处依赖的。命名空间对照即可。
-
-**① 基础设施（2246-2320）**
-`sleep` 2246 ｜ `stopPoll` 2255 ｜ `startLoadingAnim` 2271 ｜ `stopLoadingAnim` 2278 ｜
-`makeCtx` 2285 ｜ `vmeta` 2302 ｜ `formatCount` 2312 ｜ `historyTime` 2315 ｜ `loadLocal` 2318
-
-**② 浏览/搜索（2476-2708）**
-`selectTab` 2476 ｜ `loadTabOnce` 2497 ｜ `loadTab` 2529 ｜ `loadMoreHot` 2564 ｜
-`onOpenInput` 2592 ｜ `onRefreshTab` 2624 ｜ `loadMoreFromHot` 2641 ｜ `loadMoreSearch` 2668 ｜
-`setSearchType` 2708
-
-**③ 图文（2719-2795）**
-`openArticle` 2719（`mode='article'` 在 2722）｜ `onBackArticle` 2785（`mode='browse'` 2788）
-
-**④ 分P/合集（2795-2846）**
-`epDur` 2795 ｜ `onEpTab` 2800 ｜ `switchEp` 2816
-
-**⑤ 起播/会话（2846-2996）**
-`onPlayItem` 2846（**核心**）｜ `resetExtras` 2996（换片清空字幕/互动/弹幕/简介/评论详情）
-
-**⑥ CC 字幕（3034-3488）**
-`saveCcSettings` 3034 ｜ `loadCcSettings` 3040（**不读 on**）｜ `onCcToggle` 3053 ｜
-`onCcPickLang` 3263 ｜ `onCcLanTap` 3272 ｜ `reloadCc` 3283 ｜ `loadCcCues` 3314 ｜
-`pullCcUntilGood` 3488
-
-**⑦ 弹幕（3064-3260）**
-`saveDmSettings` 3064 ｜ `loadDmSettings` 3067 ｜ `dmFontPx` 3080 ｜ `dmModeIndex` 3083 ｜
-`dmClockPos` 3090 ｜ `applyDmMode` 3097 ｜ `onDmToggle` 3114 ｜ `onDmSizeToggle` 3138 ｜
-`resetDm` 3145 ｜ `clearDmNative` 3159 ｜ `loadDmSegment` 3168 ｜ `tickDm` 3220
-
-**⑧ 几何/控件（3527-3749）**
-`bandPx` 3530 ｜ `setChrome` 3539 ｜ `setSide` 3558 ｜ `onTopBack` 3573 ｜
-`scheduleAutoHide` 3588 ｜ `clearAutoHide` 3603 ｜ `buildVideoRect` 3613 ｜
-**`applyVideoGeometry`** 3654 ｜ `hideForBackground` 3749 ｜ `reopenForForeground` 3775
-
-**⑨ 互动视频（3827-4255）**
-`initExtras` 3827 ｜ `startInteractive` 3906 ｜ `gotoEdge` 3933 ｜ `playSegment` 3984 ｜
-`clearAutoChain` 4043 ｜ `scheduleAutoChain` 4050 ｜ `goToChoice` 4063 ｜ `onChoiceTap` 4084 ｜
-`onInteractClose` 4088 ｜ `onInteractOpen` 4095 ｜ `exitFullForInteract` 4106 ｜
-`onInteractBack` 4113 ｜ `onInteractReplay` 4126 ｜ `handleSegmentEnd` 4143 ｜
-`startChoiceCountdown` 4194 ｜ `waitForFrames` 4219
-
-**⑩ 自愈（4238-4296）**
-`isScreenOff` 4238 ｜ `tryRecover` 4255 ｜ `startPoll` 4296
-
-**⑪ 播放交互（4865-4994）**
-`onTogglePlay` 4865 ｜ `syncChromeForState` 4889 ｜ `onVideoTap` 4909 ｜ `onBarTap` 4943 ｜
-`onSeekStep` 4951 ｜ `onSeek` 4962
-
-**⑫ 评论（4994-5081 + 5446-5741）**
-`openComments` 4994 ｜ `resolveReplyCtx` 5012 ｜ `closeComments` 5039 ｜
-`onIbarBack` 5052 ｜ `toggleArticleComments` 5057 ｜ `playAid` 5074 ｜ `ensureReply` 5081 ｜
-`replyTime` 5446 ｜ `onDescTap` 5452 ｜ `openReplyDetail` 5462 ｜ `closeReplyDetail` 5485 ｜
-`loadReplies` 5489 ｜ `loadMoreReplies` 5511 ｜ `onComposeReply` 5539 ｜ `onSendReply` 5605 ｜
-`postReply` 5615 ｜ `onWriteReply` 5650 ｜ `toggleReply` 5684 ｜ `loadMoreChildren` 5710 ｜
-`moreChildren` 5732
-
-**⑬ 三连/收藏（5090-5265）**
-`csrfToken` 5090 ｜ `refreshAct` 5099 ｜ `onToggleLike` 5116 ｜ `onAddCoin` 5147 ｜
-`loadFavFolders` 5187 ｜ `onFavPick` 5213
-
-**⑭ seek/进度条（5276-5439）**
-`articleImgW` 5276 ｜ `onSeekChanging` 5292 ｜ **`onSeekChange`** 5307 ｜ **`seekTo`** 5344 ｜
-`reopenAt` 5406
-
-**⑮ 登录/设置/更新（5741-6275）**
-`onBack` 5741 ｜ `openSettings` 5763 ｜ `onGoLogin` 5766 ｜ `startQrLogin` 5773 ｜
-`pollLoop` 5800 ｜ `onLoginSuccess` 5837 ｜ `onCancelQr` 5886 ｜ `onLogout` 5902 ｜
-`onCycleVideoQuality` 5932 ｜ `checkUpdate` 5968 ｜ `autoCheckUpdate` 6022 ｜
-`onUpdInstall` 6136 ｜ `runUpdateProbe` 6233
-
-**⑯ 生命周期/资源（6275-6427+）**
-`teardown` 6275 ｜ `startKeepScreen` 6321 ｜ `stopKeepScreen` 6336 ｜
-`onShow` 6343 ｜ `onHide` 6377 ｜ `onUnload` 6427 ｜ `runLiveEndProbe` 6444 ｜
-`runWbiStress` 6463 ｜ `runLiveAutotest` 6492
-
-**⑰ 自检种子（6492-6990）**
-只剩测试用，正常路径不进入。`autotest_seed.js` 驱动，deploy 脚本最后一步会关掉。
+- **关键 `computed`（`2364-3252`）**：
+  - 弹窗/主题：`spQrSrc`(2369) / `spQrPx`(2372) / `themeObj`(2387) / `themeStyles`(2390) / `updHead`(2425) / `annCurrent`(2472)
+  - 播放几何：`stateLabel`(2522) / `holeVisible`(2537) / `isLivePlay`(2592) / `ccHasTracks`(2601) / `ccActive`(2611) / `ccOwned`(2618) / `midW`(2637) / `bands`(2663) / `ccBarVisible`(2699) / `ccOverlayVisible`(2702) / `popupBarVisible`(2705) / `dmUiVisible`(2708) / `overlayHoleLayout`(2749) / `videoBoxStyle`(2817) / `videoHoleLayout`(2826) / `subtitleText`(2942) / `seekBarMax..seekHandlePx`(3108-3131)
+  - 详情/分P：`hasDesc`(3148) / `epTabsVisible`(3170) / `epSeasonRows`(3217，一维扁平化)
+- **`methods` 分组（`3335-10743`）**：
+  - ① 基础设施：`stopPoll`(3346) / `startLoadingAnim`(3361空) / `startPlayFadeIn`(3368) / `makeCtx`(3390) / `loadLocal`(3423)
+  - ② 浏览/搜索：`selectTab`(3607) / `loadTabOnce`(3683) / `onOpenInput`(3838) / `runSearch`(3864) / `setSearchType`(4006)
+  - ③ 主题/私信：`onPickTheme`(4042) / `onPickFrost`(4046) / `ensureMsgLoaded`(4060) / `selectMsgSession`(4093) / `onComposeMsg`(4128) / `onSendMsg`(4148)
+  - ④ 图文/分P/起播：`openArticle`(4198) / `switchEp`(4300) / `onPlayItem`(4330) / `resetExtras`(4498)
+  - ⑤ CC/弹幕/直播弹幕：`onCcToggle`(4565) / `tickUiDm`(4804) / `startLiveDm`(4882) / `loadDmSegment`(4973) / `tickDm`(5032) / `loadCcCues`(5139) / `pullCcUntilGood`(5368)
+  - ⑥ 几何/前后台：`bandPx`(5436) / `setSide`(5463) / `buildVideoRect`(5526) / `applyVideoGeometry`(5572) / `hideForBackground`(5696) / `reopenForForeground`(5723)
+  - ⑦ 互动/自愈/主轮询：`initExtras`(5775) / `startInteractive`(5858) / `tryRecover`(6218) / `startPoll`(6259)
+  - ⑧ 播放交互/缩放/Seek：`onTogglePlay`(6888) / `onVideoTap`(6935) / `onVideoTS/TM/TE`(7080-7182) / `onOpenInSystemPlayer`(7357) / `onSeekChange`(7698) / `seekTo`(7739) / `reopenAt`(7805)
+  - ⑨ 评论/三连：`onComposeReply`(8017) / `onSendReply`(8083) / `toggleReplyLike`(7924) / `openReplyDetail`(7872) / `onToggleLike`(7494) / `onAddCoin`(7528) / `onFavPick`(7597)
+  - ⑩ 作者主页/我的/设置：`onBack`(8224) / `openSpace`(8361) / `startQrLogin`(8665) / `onCyclePlayerMode`(9114) / `onCycleVideoQuality`(9121)
+  - ⑪ 更新/公告/工单/赞助：`checkUpdate`(9160) / `autoCheckAnnouncement`(9238) / `onOpenAnnList`(9258) / `onOpenTicket`(9344) / `onTicketSend`(9453) / `onOpenSponsor`(9534)
+  - ⑫ 生命周期与自检：`teardown`(9783) / `startKeepScreen`(9832) / `stopKeepScreen`(9847) / `onShow`(9854) / `onHide`(9888) / `onUnload`(9939) / `runAutotest`(10533)
 
 ---
 
-## 3. 播放状态机
+## 3. 播放状态机与写入边界
 
-### 3.1 对象形状
-
-`play` 是**唯一**的播放真相，工厂在 `index.vue:1254-1256`：
+### 3.1 对象形状（`index.vue:1941-1943`）
 
 ```js
 function idlePlay() {
-  return { state: 'idle', session: null, positionMs: 0, frames: 0, note: '' }
+  return { state: 'idle', session: null, positionMs: 0, frames: 0, note: '', useWayland: false };
 }
 ```
 
-| 字段 | 谁写 | 语义 |
-|---|---|---|
-| `state` | 见 3.2 表 | 六态字符串，**只允许**这 6 个值 |
-| `session` | `onPlayItem` / `openVideo` 返回 / `reopenSession` | 会话快照：bvid/cid/aid/title/durationMs/live/rectPhysical/openArgs… |
-| `positionMs` | tick 4752 `if (!seekWaiting) this.play.positionMs = st.positionMs`；seekTo 5382/5391；tryRecover | 毫秒播放位置 |
-| `frames` | tick（跟 native 的 `frames` 同步） | 解码帧计数，用作「有没有在动」的判据 |
-| `note` | 各处 | 左列状态行文案；`pnoteText` 1827 = `play.note || act.status` |
-
-标签表 `STATE_LABELS` 1258-1265：idle:'' / loading:'取流中…' / playing:'播放中' /
-paused:'已暂停' / ended:'已播完' / error:'出错'。
-注意 `stateLabel` 1596 在 loading 态返回 '…'（不是 '取流中…'），因为左列窄，长文案会折行。
-
-### 3.2 迁移图与改它的人
-
-```
-                         onPlayItem 2846
-        ┌──────────────────────────────────────────┐
-        │                                          ▼
-     ┌──────┐                                   ┌─────────┐
-     │ idle │                                   │ loading │
-     └──────┘                                   └─────────┘
-        ▲                                          │    │
-        │ teardown 6275 (mode='browse')            │    │ openVideo 失败
-        │ onPlayItem 再次进入                       │    │ → describePlayError
-        │                                          │    ▼
-        │                                    ┌─────────┐
-        │                                    │  error  │
-        │                                    └─────────┘
-        │                                          │ reload/返回重试
-        │          ┌───────────────────────────────┼──────────────────┐
-        │          ▼                               ▼                  ▼
-        │     ┌─────────┐  onTogglePlay 4865  ┌────────┐   isStreamEnded
-        │     │ playing │◄───────────────────►│ paused │   (+tick 4794)
-        │     └─────────┘   tick 4794 跟随     └────────┘         │
-        │          │                                               ▼
-        │          └──────────────────────────────────────► ┌───────┐
-        │              tryRecover 4255 也直接置 ended          │ ended │
-        │                                                  └───────┘
-        │                                                       │ seekTo 5344
-        │                                                       ▼ reopenAt 5406
-        └───────────────────────────────────────────── 回到 playing
-```
-
-**逐个写者**（改状态机前必读）：
-
-| 写入点 | 行号 | 迁移 | 说明 |
-|---|---|---|---|
-| `onPlayItem` | 2846-2980 | idle/任意 → loading → playing 或 error | 起播唯一入口。先在 2876 附近把 `play` 整个换成 `{state:'loading', session:{预览字段}}` —— 此时 session 是**假的**（只有 bvid/cid/title/cover/durationMs/qn，没有 openArgs），只够渲染左列骨架 |
-| 同上失败分支 | ~2900 | loading → error | `note = describePlayError(r)`（`play_session.js:1247`） |
-| 同上成功分支 | ~2950 | loading → playing | 顺带 `_rectKey=''`、`startPoll(myGen)` |
-| `onTogglePlay` | 4865-4886 | playing ↔ paused | `if (s.state !== 'playing' && s.state !== 'paused') return;`（loading 期点击无效，避免在没管线时发 pause）。成功后 `syncChromeForState()` |
-| tick 尾部 | 4794-4823 | → ended / paused / playing | **状态跟随**：native 说的算。这里是「auto-advance 后 state 不跟随」那类 bug 的修复点 |
-| `tryRecover` | 4255-4295 | → ended | 先判 `isStreamEnded`，**绝不**在流末尾做自愈 seek（否则 pos>dur 被 clamp → 每 60s 无限循环） |
-| `reopenAt` | 5406-5439 | ended → playing | 先 `closeSession` 再 `reopenSession`（native 在 has_session 时返回 PLAYER_ALREADY_RUNNING） |
-| `teardown` | 6275-6315 | 任意 → idle | `mode==='play'` 时 `closeSession` 并 `play = idlePlay()` |
-
-**不要写 `play.state` 的地方**：任何服务层文件。`play_session.js` 只返回 `{ok, state, positionMs…}`，让页面自己决定写不写。
-这是 3.5.6 那次「四症状同源」事故的结构性教训（见 §11.1）。
-
-### 3.3 一个易错细节：`holeVisible` 决定「洞」在不在
-
-`holeVisible`（1611-1615）= `mode==='play' && (playing ‖ paused ‖ ended)`。
-loading / error 时洞不挖开 → 中列显示 `.play-idle`（568 小电视 + 574 跳点 + 579 文案）。
-所以改 `state` 会同时改**布局**：从 loading 到 playing 那一瞬间，`.play-idle` 消失、`<hole>` 出现。
-这两者都是 flex 子项，切换会重排 —— 但**不会**触发 `setVideoRect`（几何由 `bands` 决定，不由 `holeVisible` 决定）。
+- `STATE_LABELS`（1945）：`idle:'' / loading:'取流中…' / playing:'播放中' / paused:'已暂停' / ended:'已播完' / error:'出错'`（`stateLabel` 2522 在 loading 返回 `'…'`）。
+- **状态写入点**（唯一允许写 `play.state` 的文件是 `index.vue`，服务层只返回结果对象）：
+  - `onPlayItem`(4381-4444)：先置 `loading` + 占位 `session` → 成功置 `playing`，失败置 `error`（`describePlayError(r)`）；
+  - `onTogglePlay`(6888-6914)：仅在 `playing`/`paused` 时切换，完成后调 `syncChromeForState()`；
+  - `tick` 末尾与结尾判据(6505, 6538, 6806-6846)：末尾判 `ended` 并 `stopPoll()`，否则跟随 native 的 `playing`/`paused`/`ended`；
+  - `tryRecover`(6218-6258)：恢复流末尾判 `ended`，绝不在末尾做自愈 seek；
+  - `reopenAt`(7805-7846) / `reopenForForeground`(5723-5774)：重开流后恢复 `playing`/`paused`；
+  - `teardown`(9783-9826) / `onBack`(8224-8265)：`closeSession` + `idlePlay()`。
+- **`holeVisible`（2537-2541）**：`mode==='play' && (playing || paused || ended)`。点播播完仍保留洞以停留在 kmssink/waylandsink 末帧；loading / error 时显示 `.play-idle` 纯文字提示（1060-1062）。
 
 ---
 
-## 4. 三个定时器的职责边界
-
-全项目只有三处 `setInterval`。分清它们，能省掉一半调试时间。
+## 4. 定时器与主 tick 契约
 
 | 定时器 | 周期 | 创建 | 清除 | 职责 |
 |---|---|---|---|---|
-| `_poll` | **1000ms** | `startPoll` 4296（4830-4837） | `stopPoll` 2255 | 主 tick：读 status、写 positionMs/frames、状态跟随、全部看门狗、字幕锚点刷新 |
-| `_ccClock` | **250ms** | `startPoll` 4296（4845-4862） | `stopPoll` 2255 | 字幕/弹幕钟：推进 `cc.posMs`、调 `tickDm` |
-| `_loadTimer` | **120ms** | `startLoadingAnim` 2271 | `stopLoadingAnim` 2278 | 只改 `ui.frame` 驱动小电视跳点动画 |
+| `_poll` | **1000ms** | `startPoll` 6853 | `stopPoll` 3346 | 读 `readStatus`、回写 `positionMs/frames/useWayland`、字幕锚点、全部看门狗、云端历史 15s 上报、状态跟随 |
+| `_ccClock` | **250ms** | `startPoll` 6868 | `stopPoll` 3346 | 先调 `tickDm()`，再外推 `cc.posMs` |
+| `_dmTimer` | 节拍刷新 | `startDmTimer` 4715 | `stopDmTimer` 4731 | Wayland 模式下调用 `tickUiDm()` 更新泳道位置 |
+| `liveDm.pollTimer` | **250ms** | `startLiveDm` 4960 | `stopLiveDm` 4865 | 轮询 `libjsapi_livedm.so` 推送的直播弹幕包 |
+| `_loadTimer` | **已停用** | `startLoadingAnim` 3361 (空函数) | `stopLoadingAnim` 3362 | v1.0.3 移除 120ms 跳点动画以消除加载重绘闪烁 |
 
-### 4.1 `_poll`（1000ms 主 tick）
+### 4.1 `_poll` `tick` 内部顺序（契约不可调换，`6276-6847`）
 
-`startPoll` 4296 顺序：先 `stopPoll()`（防重入），再重置一票一次性标志
-（`_pollLogged / _audioDeadWarned / _audioOffWarned / _resyncNoteOn / _avRecoverAt /
-_avRecoverCount / _avQuotaWarned / _hardQuotaWarned / _screenOffStallLogged / _seekNoteAt /
-_noFrameAt / _livePlayed / _liveReconnectLogged`），然后建 timer。
-
-`tick` 内部顺序**是契约，不许调换**（4444 有注释）：
-
-```
-1. 判 gen（异步回来先比 this.gen）
-2. 按 state 开关加载动画
-3. await readStatus(ctx)  ← 唯一一次 native 调用
-4. 刷新字幕锚点 _ccAnchor（4483-4497）
-5. 回写 play.positionMs（4752，seekWaiting 时不写）
-6. seek 首帧判定 / seekNoteDone（4679-4729）
-7. 流末尾判据 isStreamEnded（4514）→ 必须在所有看门狗之前！
-8. 直播终止 / 直播重连（4546 / 4770-4792）
-9. 无首帧兜底（4587-4605，NO_FRAME_FAIL_MS=15000）
-10. A/V 巡检（4608-4638，STALL_SILENT_MS=8000）
-11. hard stall（4641-4666，HARD_STALL_MS=25000）
-12. 状态跟随 play.state（4794-4823）
-```
-
-**为什么 7 必须在 8-11 之前**（4444 注释）：播完时 `positionMs` 会略微超过 `durationMs`，
-如果先跑看门狗，它会判定「卡住」→ 原地 seek 回末尾 → 又播完 → 无限循环。
-真机现象是「视频播完后每隔几秒黑一下又出现最后一帧」。
-
-**为什么 4 要判 `posStalled`**（3.5.16 事故）：缓冲时 `state` 仍是 `playing`，但 `positionMs` 不动。
-只按 `state` 判 `frozen` 会让字幕按墙钟继续外推 —— 实测卡 12s，字幕提前 12s。
-现在的判据是 `_tickPos===st.positionMs && _tickFrames===st.frames`（4483）。
-
-### 4.2 `_ccClock`（250ms）
-
-4845-4862 的顺序：**先 `tickDm`，再判 `ccActive`**。
-为什么不放一起：弹幕需要 250ms 的定位精度（`DM_LATE_MS=300` 之外就丢），
-字幕只需要跟着锚点走。两者共用这个钟但互不依赖。
-
-外推公式（全文最重要的一行之一）：
-
-```js
-const a = this._ccAnchor;
-const p = a.pos + Math.min(CC_EXTRAP_MAX_MS, Math.max(0, Date.now() - a.at));
-this.cc.posMs = a.frozen ? a.pos : p;
-```
-
-`CC_EXTRAP_MAX_MS = 1200`（1198）。为什么封顶 1200：tick 1s 一次，正常误差 ≤1000ms；
-封 1200 意味着「tick 连丢两次」就停在原地而不是冲到未来。
-
-### 4.3 `stopPoll` 到底清了什么
-
-`stopPoll` 2255-2267：
-
-```js
-if (this._poll) { clearInterval(this._poll); this._intervals.delete(this._poll); this._poll = 0 }
-if (this._ccClock) { clearInterval(this._ccClock); this._intervals.delete(this._ccClock); this._ccClock = 0 }
-```
-
-- 清：`_poll`、`_ccClock`，并从 `_intervals` 登记簿里删掉。
-- **不清** `_loadTimer`（那是 `stopLoadingAnim` 的事）—— 混清会导致进度条还在但动画停了。
-- **不清** `_seekDebounceT` / `_tapT` / `_hideT` / `_autoChainT` / `_choiceT`（这些是 setTimeout，teardown 6321 那次才统一清）。
-- `stopPoll` 可以在任何 state 调，幂等。
-
-### 4.4 谁调 stopPoll
-
-| 位置 | 行号 | 原因 |
-|---|---|---|
-| `onPlayItem` 开头 | 2846 段内 | 换片先停旧的 |
-| `startPoll` 开头 | 4296 | 防重入 |
-| tick 判 ended | 4514 段 | 播完不再轮询（省电，且 native 也没东西读了） |
-| tick 判直播终止 | 4546 | 同上 |
-| `tryRecover` | 4255 | 恢复失败/结束时 |
-| `teardown` | 6275 | 退出播放 |
+1. 检查 `this.gen !== myGen`（过期立刻 `stopPoll()` 返回）
+2. 保证 `stopLoadingAnim()`
+3. `const st = await readStatus(this.makeCtx(myGen))` + 再次比 `gen`
+4. 提前声明 `let seekWaiting = false`（6404，防止 TDZ 事故复发）
+5. 位置毛刺过滤（6455-6466，`POS_GLITCH_MS=5000`）+ `posStalled` 判定 + 同步 `this.play.useWayland = !!st.useWayland` + 刷新 `_ccAnchor`（6484）
+6. 互动视频题面窗口判定（6492-6502）
+7. **流末尾判据 `isStreamEnded(st, durMs)`（6505，必须在所有看门狗之前！）**
+8. **直播终止 `isLiveEnded` / 重连 `isLiveReconnecting`（6537-6552）**
+9. 息屏门禁 `isScreenOff(st)` → 无首帧看门狗 `NO_FRAME_FAIL_MS=15000`（6579-6597）
+10. A/V 卡死巡检 `STALL_SILENT_MS=8000`（6600-6630）与双链路僵尸看门狗 `HARD_STALL_MS=25000`（6633-6658），冷却 `60s`、每会话最多 `3` 次
+11. `seek` 首帧判定 `_seekNoteAt > 0`（6671-6738）与 `NO_FRAME -> 加载中…`（6745-6758）
+12. 回写 `play.positionMs`（6764，`!seekWaiting`）、状态跟随、15s 云端历史同步（6826）、`_rectDirty` 补发（6838）
 
 ---
 
-## 5. seek 全链路（带真实毫秒）
+## 5. `seek` 全链路（两层削峰 + 首帧判据）
 
-这是全项目最复杂的一条链路。**从手指抬起到字幕正确，中间有 4 层削峰、2 个判据、1 个已知 bug**。
-
-### 5.1 时序总表（从松手开始计时）
-
-| 时刻 | 位置 | 发生什么 |
-|---|---|---|
-| T+0ms | `onSeekChange` 5307 | 用户松手，拿 `seekDragMs` 当 target，`seekDragMs=null` |
-| T+0ms | 5307-5335 | 清旧 `_seekDebounceT`，`logWarn('[bili] seek 排队 target=..ms（debounce 250ms，拖动中下发 0 次）')` |
-| T+**250ms** | `SEEK_DEBOUNCE_MS`（1286）到期 | 调 `this.seekTo(target)` |
-| T+250ms | `seekTo` 5344-5402 | `goal = clamp(target, 0, dur-1000)` |
-| T+250ms | 5371-5382 | 四连：`note='定位中…'`；`play.positionMs=goal`；`_ccAnchor={pos:goal,at:now,frozen:true}`；记 `_seekFrames0/_seekNoteAt/_seekNoteTarget/_seekSawPending=false` |
-| T+250ms | 5344 尾 | `await seekToAbsolute(ctx, goal, dur)`（= `play_session.seekTo` 780） |
-| T+250ms | `play_session.js:780` | `ctx.player.seek(goal)` → `player.js:355` → native `js_seek` **立即返回** |
-| T+250~500ms | `session.c:67` | worker 侧 `PB2_SEEK_DEBOUNCE_MS=250` **覆盖式** debounce（背靠背 seek 只做最后一次） |
-| T+500ms | `do_seek` `session.c:4055` | 起新 ffmpeg(`-ss goal -c copy -copyts -f matroska`) → 拆旧管线 → 重建 → preroll |
-| T+**~755ms** | 实测 | `seek(restart) done total ≈ 505ms`（`play_session.js:958-995` 注释） |
-| T+**800~870ms** | 实测 | **首帧到达**（505 + 50~115ms preroll+首帧） |
-
-> 注释里的「550~620ms」是**从 do_seek 开始算**到首帧；加上前端 250 + 原生 250 两层 debounce，
-> 用户体感是 **800~900ms**。写优化方案时别把这两个数字搞混。
-
-### 5.2 三段代码的分工
-
-**(a) 页面侧 debounce** `onSeekChange` 5307-5335
-
-```js
-onSeekChange(e) {
-  const dur = ...; this.seekDragMs = seekRatioFromValue(v, this.seekBarMax) * dur
-  const target = this.seekDragMs; this.seekDragMs = null
-  if (this._seekDebounceT) clearTimeout(this._seekDebounceT)
-  logWarn('[bili] seek 排队 target=' + target + 'ms（debounce ' + SEEK_DEBOUNCE_MS + 'ms，拖动中下发 0 次）')
-  this._seekDebounceT = setTimeout(() => {
-    this.seekTo(target).then(null, err => logWarn('[bili] seekTo 异常: ' + ...))
-  }, SEEK_DEBOUNCE_MS)
-}
-```
-
-配套：`onSeekChanging` 5292-5299 **只**更新 `seekDragMs`（给左列时间文案用），一次都不下发。
-这是 3.5.30 换原生 seekbar 后的定案 —— 老 DOM 版在 `touchmove` 里直接 seek，
-一次滑动能发 30+ 次 `do_seek`，每次都拆管线，真机表现为「越滑越卡最后黑屏」。
-
-**(b) 服务层钳制** `play_session.js:780-800`
-
-```js
-export function seekTo(ctx, targetMs, durationMs) {
-  const dur = num(durationMs, 0)
-  let t = Math.max(0, Math.round(num(targetMs, 0)))
-  if (dur > 0 && t > dur - 1000) t = Math.max(0, dur - 1000)   // 末尾留 1s，否则立刻判 ended
-  const r = ctx.player.seek(t)
-  return { ok: true, positionMs: r.seekTargetMs > 0 ? r.seekTargetMs : r.positionMs, target: t, pending: !!r.seekPending }
-}
-```
-
-**(c) 原生覆盖式 debounce** `session.c:67` + `do_seek` 4055
-worker 收到 `PB2_CMD_SEEK` 后不是立刻做，而是把 `pending_seek` 记下来，
-每轮循环看「距最后一次 seek 是否已满 250ms」，满了才 `do_seek`。
-**语义是覆盖，不是排队** —— 连点 10 次只做最后 1 次，中间的都被丢掉。这就是「拖动中下发 0 次」的设计前提。
-
-### 5.3 落地判定 `seekNoteDone`（A/B 两支）
-
-`play_session.js:1015-1048`：
-
-```js
-export function seekNoteDone(st, frames0, targetMs, near, sawPending) {
-  if (st.seekPending === true) return false            // 还没落回 false，一定没完成
-  const grew = num(st.frames,0) > num(frames0,0)
-  const nearTarget = isFinite(pos) && isFinite(target) && target > 0 && Math.abs(pos - target) <= tol
-  if (target > 0 && grew && nearTarget) return true            // A 支：有落点，帧涨了且位置对
-  if (sawPending === true && (grew || nearTarget)) return true // B 支：见过 pending 且（帧涨 or 位置对）
-  return false
-}
-```
-
-| 支 | 条件 | 何时命中 |
-|---|---|---|
-| A | `target>0` 且 `frames > frames0` 且 `|pos-target| <= 5000` | 常规 seek |
-| B | `_seekSawPending` 为真 且（帧涨 **或** 位置对） | `do_seek` 收尾会 `pb2_probe_reset()` 把 frames 归零 → 只靠 A 的 `grew` 会等到超时，B 兜住 |
-
-`_seekSawPending` 在 tick 里置真（4679-4729）：「本窗口内见过 `st.seekPending===true`」。
-老 v1 播放器没有 `seekPending` 字段，读作 `false` → 永远走 A 支。
-
-> 历史坑：3.5.16 之前用 `frames > frames0` 单判据 —— 那是**彻底假阳性**，正常播放每帧 +1。
-> 结果每个 seek 都「立刻完成」，N 个 seek 全挤进同一个 debounce 窗口，真机表现为 seek 后乱跳。
-
-### 5.4 超时兜底
-
-两套超时，别搞混：
-
-| 常量 | 值 | 定义处 | 作用 |
-|---|---|---|---|
-| `SEEK_NOTE_TIMEOUT_MS` | **4000** | `index.vue:1287` | 页面侧：`_seekNoteAt` 挂了 4s 还没「首帧到达」→ 强制作罢 |
-| `SEEK_LAND_DEADLINE_MS` | 8000 | `play_session.js:985` | 服务层 `waitLanded` 的总预算（实测 550~620ms，13 倍余量） |
-| `SEEK_LAND_NEAR_MS` | 5000 | `984` | 落点容差 |
-| `SEEK_LAND_POLL_MS` | 100 | `986` | 轮询间隔 |
-| `SEEK_FRAME_DEADLINE_MS` | 3000 | `987` | native 侧 `PB2_SEEK_TARGET_MS=800ms` 的 3.75 倍 |
-| `PB2_SEEK_ASYNC_TIMEOUT_MS` | 3000 | `session.c:71` | worker 内自愈上限 |
-
-超时后 tick 做的事（4700-4729）：重锚 `_ccAnchor={pos: positionMs, at: now, frozen: state!=='playing'}`，
-并打 `'[bili] seek 首帧超时（..ms）'`。**不报错、不回滚**，因为 native 可能只是慢。
-
-### 5.5 期间字幕被压制
-
-`subtitleText` 1892-1904：
-
-`if (this._seekNoteAt > 0) return ''`
-
-- `_seekNoteAt` 在 `seekTo` 5378 置为 `Date.now()`，在「首帧到达」或 4s 超时时清 0。
-- 千分之一的取舍：**画面还黑着，字幕已经到落点那句**，实测差 1.7~2.9s，看起来像 bug。宁可空。
-- **不能**改 `ccActive` 来压制：那会把 18px 字幕带撤掉 → 改矩形 → 重建管线 → 更黑。
-  这条注释在 1898-1903，是全项目「用状态压制视觉，不用几何压制视觉」的范例。
-
-### 5.6 与弹幕的联动
-
-`dm_overlay.c` 有 `DM_SEEK_BACK_MS=500`（71）与 `DM_SEEK_FWD_MS=3000`（72）：
-往回 seek ≤0.5s 不重排弹幕；往前 seek >3s 清空当前屏。判定在 1324-1325。
-这是 native 侧的策略，JS 不管 —— 但要知道「seek 后弹幕没马上回来」不是 bug。
+1. **拖动期（`onSeekChanging` 7682）**：只更新 `seekDragMs` 用于时间预览，下发 0 次。
+2. **松手排队（`onSeekChange` 7698）**：250ms 页面 debounce（`SEEK_DEBOUNCE_MS=250` 1973），清掉前一个 `_seekDebounceT` 再排 `seekTo(target)`。
+3. **页面受理（`seekTo` 7739）**：若 `st === 'ended'` 改调 `reopenAt(targetMs)`（7805，因已 EOS 的管线不可再 seek）；否则钳制 `[0, dur-1000]`，写乐观位置、`note='定位中…'`、`_ccAnchor.frozen=true`、记录 `_seekFrames0 / _seekNoteAt / _seekNoteTarget / _seekSawPending=false`，调用 `play_session.seekTo`（812）→ `player.seek` 立即返回。
+4. **原生覆盖式 debounce（`session.c:6590` `do_seek` 4591）**：worker 等最后一次 seek 满 `PB2_SEEK_DEBOUNCE_MS=250` 后重启 ffmpeg + 重建管线。
+5. **首帧落地判定（`tick` 6683-6738 + `play_session.js:seekNoteDone` 1048）**：
+   - 必须 **`Number(st.frames) > 0` 且 `seekNoteDone(...)`** 才清除 `_seekNoteAt` 并按 `st.positionMs` 解冻 `_ccAnchor` + 同步写 `this.cc.posMs`；
+   - 超时预算：`SEEK_NOTE_TIMEOUT_MS=4000`（1974，页面兜底收起提示并按当前 `st.positionMs` 重锚）；
+   - seek 窗口内 `subtitleText()`（2962）在读过 `this.cc.posMs` 后判 `_seekNoteAt > 0` 返回 `''`，绝不动 `ccActive`。
 
 ---
 
-## 6. CC 字幕链路
-
-### 6.1 全景
-
-```
-initExtras 3827（起播后必跑，与 cc.on 无关）
-  └ ensureMixinResult（wbi 签名材料）
-     └ fetchPlayerV2Tracks  player_v2.js:151
-          ├ 主路径 GET /x/player/v2         (player_v2.js:20)
-          └ 风控回退 GET /x/player/wbi/v2   (player_v2.js:21)  ← 9 次重试 / 8 分门槛
-        → tracks[] = {lan, lanDoc, url, subtitle_url, ai_status…}
-          └ rankSubtitleTracks  subtitle.js:47   ← 语言硬过滤
-             └ loadCcCues 3314
-                  ├ 并发 fetchSubtitleCues × min(n, CC_TRY_MAX)
-                  │    └ normalizeSubtitleUrl 269 → getRawJson → parseSubtitleBody 295
-                  ├ subtitleFit 245 + subtitleKeywordFit 229 打分
-                  ├ 三档判定 3406-3416 → 择优 3422-3426
-                  └ 写 cc.{lanDoc,cid,cues} → applyVideoGeometry('cc')
-
-运行期：
-  _poll tick 1000ms  → 刷新 _ccAnchor{pos,at,frozen}   (4483-4497)
-  _ccClock 250ms     → cc.posMs = a.pos + min(1200, now-a.at)  (4845-4862)
-  subtitleText 1892  → cueAt(cues, cc.posMs) 二分  (subtitle.js:316)
-  <text class="cc-text"> 597
-```
-
-### 6.2 候选池与选轨
-
-**rankSubtitleTracks**（`subtitle.js:47-74`）—— **语言是硬过滤**：
-
-- `want` 命中某语言 → **只留该语言**，其它全丢。
-- 一条都没有 → 退回全表（这是「稿件没有该语言也该给点东西」的取舍）。
-- 否则排序偏好：中文系 → ai-zh → 全部，按 `url` 去重。
-
-> 真机教训：这是硬过滤，所以「切了语言却还是原来的字幕」必然是因为切到的语言在池子里不存在。
-
-**打分**（两个纯函数，跑在 Node 单测里）：
-
-`subtitleFit(cues, durationMs)` `subtitle.js:245-265`：**只看两条硬指标**
-
-```js
-ratio = 末条 toMs / durationMs        // 覆盖比
-dev   = |ratio - 1|
-reason: 'too-short' | 'too-long' | 'ok'
-head  > 30000 && head > dur*0.25  →  'late-start'
-无时长时 → { ok: true, ratio: 1, dev: 0 }
-```
-
-阈值：`SUBTITLE_FIT_MIN=0.55`（138）、`SUBTITLE_FIT_MAX=2.1`（139）、`SUBTITLE_FIT_TOL=0.30`（153）、
-`SUBTITLE_FIT_GOOD=0.1`（159）、`SUBTITLE_DEV_TIE=0.05`（167）。
-
-`subtitleKeywordFit(cues, title)` `subtitle.js:229-243`：标题关键词命中率
-`{ok: kw>=0.18, kw, hit, keys}`；`SUBTITLE_KW_WEAK=0.09`（195）、`SUBTITLE_KW_KEYS=5`（199，关键词少于 5 个视为样本不足不判负）。
-
-**三档判定**（`index.vue:3406-3416`）：
-
-```js
-const kwUsable = kwFit.keys >= SUBTITLE_KW_KEYS
-const kwBad = kwUsable && !kwFit.ok &&
-              !(kwFit.hit > 0 && fit.dev <= SUBTITLE_FIT_GOOD && kwFit.kw >= SUBTITLE_KW_WEAK)
-const good = fit.ok && !kwBad
-```
-
-**择优**（3422-3426）：`if (!best || (good && !bestGood) || (good===bestGood && fit.dev < best.fit.dev - SUBTITLE_DEV_TIE))`
-→ 并列带宽内**保留先到**（候选已按语言偏好排好）。
-
-> 实测锚点：同一 cid 三个候选 ratio = 0.78 / 1.56 / 4.19（BV1j2sx6PE8p，73s）。
-> 只有 1.56 那条是真字幕，另外两条是「AI 生成的别的视频的字幕」。
-> 这就是为什么要 `dev` + 关键词双打分 —— 光看 `lan` 会给错。
-
-**全不合格**（3441-3454）：`lanDoc=''、cid=myCid、cues=[]、dead=true`，
-status `'该稿件暂无可用 CC 字幕（上游字幕与视频不符）'`，仍然 `applyVideoGeometry('cc')`。
-`dead=true` 会让 `ccHasTracks`（1675）判假 → **字幕键从控制条上消失**（3.6.2 起的行为）。
-
-### 6.3 URL 与解析
-
-**normalizeSubtitleUrl** `subtitle.js:269-283`：
-
-- 协议相对 `//…` → 补 `https:`
-- `http:` → `https:`
-- host 白名单 `SUBTITLE_HOSTS = ['hdslb.com','bilibili.com','biliapi.net','akamaized.net']`（27）
-- 长度 ≤1000，含控制字符拒绝
-
-**parseSubtitleBody** `subtitle.js:295-313`：
-
-```js
-fromMs = Math.round(Number(it.from) * 1000)
-toMs   = Math.round(Number(it.to)   * 1000)
-cues.push({ fromMs, toMs: Math.max(toMs, fromMs + 1200), text: cleanText(it.content) })
-cues.sort(by fromMs)
-```
-
-- 最小 1.2s 窗：上游 `to<=from` 的坏数据（真机有），不修就永远显示不出来。
-- `cleanText` 285-292：去 `<br>` / HTML 标签 / 换行。
-- **字幕 JSON 没有 `code` 字段**，必须走 `client.getRawJson()`（`client.js:355`），不能走 `fetchView` 那套。
-
-**cueAt** `subtitle.js:316-334` —— 二分：
-
-```js
-// 找最后一条 fromMs <= pos 的 cue，再判 pos < toMs，否则返回 ''
-```
-
-别改成线性扫：一支 2 小时视频 3000+ 条 cue，每 250ms 扫一次在 QuickJS 上是可测的卡顿。
-
-### 6.4 运行期位置：为什么要 `_ccAnchor`
-
-tick 1000ms 一次，如果 `cc.posMs` 直接等于 `play.positionMs`，字幕会**每秒跳一格**（实际是每秒更新一次，中间不动）。
-所以要外推：
-
-```js
-// tick 4483-4497 建锚点
-_ccAnchor = { pos: anchorPos, at: Date.now(), frozen: <四种情况> }
-
-// _ccClock 250ms 外推
-cc.posMs = frozen ? a.pos : a.pos + min(1200, now - a.at)
-```
-
-`frozen` 的四个来源：
-
-| 条件 | 为什么 |
-|---|---|
-| `st.state !== 'playing'` | 暂停时位置不能动 |
-| `posStalled`（`_tickPos===pos && _tickFrames===frames`） | 缓冲中，state 仍 playing 但画面不动（3.5.16 事故） |
-| `seekBusy` | seek 窗口内跟落点走，否则字幕被摁在旧位置且不自恢复（3.5.32） |
-| `seekWaiting` | 首帧没到，别外推 |
-
-`anchorPos` 在 `seekBusy` 时取 `play.positionMs`（刚被 `seekTo` 设成 goal），其余取 `st.positionMs`。
-
-### 6.5 开关字幕的代价（0.4~0.6s 黑屏）
-
-`onCcToggle` 3053-3062：
-
-```js
-this.cc.on = !this.cc.on; this.saveCcSettings()
-if (this.mode !== 'play' || this.isLivePlay) return
-if (this.cc.on && !this.cc.cues.length) return this.reloadCc()   // 内部会 applyVideoGeometry('cc')
-return this.applyVideoGeometry('cc')
-```
-
-链路：`applyVideoGeometry('cc')` 3654 → `buildVideoRect` 3613 → `player.setVideoRect`（`player.js:387`）
-→ native `PB2_CMD_SET_RECT`（`session.c:5500`）→ **原地 seek 重建管线** → 0.4~0.6s 黑屏。
-
-**这是已知且接受的代价**，不是 bug。注释在 3654-3729 有完整理由：
-`render-rectangle` 是单向棘轮，只有重建才能放大（`session.c:5542-5550`）。
-所以：**任何能不改矩形的实现都是更优解**。例如想在字幕带上多显示一行，不要加高 —— 那是重建。
-
-另一个必须知道的后果：**开关字幕会重置播放位置判定**。
-重建后 `frames` 归零，如果此时正好在 tick 中间，`posStalled` 会短暂为真 → 字幕冻结 1s 左右。正常。
----
-
-## 7. 评论 / 回复 / 点赞数据流
-
-### 7.1 唯一 HTTP 出口：`client.js`
-
-所有 B 站请求都过 `services/bili/client.js`。**不要在别处 import net.js 拼 B 站 URL**，否则拿不到 wbi 签名和 cookie。
-
-| 成员 | 行号 | 职责 |
-|---|---|---|
-| `BILI_API` | 19 | `https://api.bilibili.com` |
-| `DEFAULT_UA` / `REFERER` | 20 / 22 | 笔端 UA + `https://www.bilibili.com` |
-| `DEFAULT_TIMEOUT=15000` | 23 | |
-| `WBI_NAV_TIMEOUT=7000` | 26 | 取 wbi 密钥的单独超时 |
-| `apiHeaders` | 28 | UA / Referer / Cookie / Origin |
-| `cookieFromSession` | 40 | 从 storage 的 session 组 Cookie 串 |
-| `describeBiliCode` | 56 | code → 人话（-101 未登录 / -352 风控 …） |
-| `buildQuery` | 111 | 拼 query（含 wbi 后的 `w_rid/wts`） |
-| `createClient` | 120 | 工厂，返回下面这套方法 |
-| `request / postForm / getBinary / getRawJson` | 158 / 183 / 281 / 355 | 四个出口 |
-| `navRequest / fetchWbiKeys / fetchFinger` | 242 / 252 / 269 | wbi 材料 |
-| `fetchView / fetchPlayurl` | 296 / 345 | 稿件信息 / 取流 |
-
-**wbi 签名的三趟退避**（`client.js:226-240`）：
-
-| 趟 | 通道 | 退避 |
-|---|---|---|
-| 1 | `jsapi.http` | 0ms |
-| 2 | native `libcurl`（text GET） | 500ms |
-| 3 | `jsapi.http` 再来 | 1200ms |
-
-> 理由（`client.js:226-234` 注释）：笔端 YHttpManager 偶发 DNS 超时（`Resolving timed out after 6000 ms`），
-> 现象是「首次 load search 失败(wbi)」。三趟短退避 + 双栈（jsapi / native）实测把成功率拉回来了。
-
-**POST form 必须走 native**（`client.js:183-194` + `net.js:160`）：
-
-- `jsapi.http` 的 `data` 会被**二次 JSON 序列化**，发不出 `a=1&b=2`。
-- 所以 `postForm` 走 `libjsapi_httpjson.so` 的 `startPost/takeResult`。
-- **2026-10-29 真机 bug**：`action.js` / `reply.js` 把**相对路径**传给 libcurl → 无 scheme 立即失败 → 点赞/投币/收藏/发评论全 `stage='transport'`，现象「点了没反应」。现在 `postForm` 内部统一补 `BILI_API`，别在外面拼。
-
-### 7.2 reply.js：归一化字段
-
-`normalizeReply` `reply.js:43-67` 输出的字段就是模板能用的全部：
-
-```js
-{ rpid, name, avatar, message, likes, ctime, rcount, liked }
-```
-
-| 字段 | 来源 | 坑 |
-|---|---|---|
-| `rpid` | `raw.rpid_str ‖ raw.rpid` | 缺则整条丢弃 |
-| `name` | `raw.member.uname` | |
-| `avatar` | `normalizeImageUrl(raw.member.avatar ‖ raw.member.face)` | **真机字段是 `avatar` 不是 `face`**；3.5.32 前取 `face`，头像恒空 |
-| `message` | `raw.content.message` | 缺则丢弃 |
-| `likes` | `Number(raw.like) ‖ 0` | 3.6.2 起**模板完全不渲染它**（见 §11.3） |
-| `ctime` | 秒 | 显示要 ×1000 给 `formatHistoryTime` |
-| `rcount` | 子回复数 | 用于「更多回复」按钮 |
-| `liked` | `Number(raw.action) === 1` | 已实现未使用 |
-
-`replyType` `reply.js:38-40`：
-
-```js
-t === 12 || t === 17 ? (t === 17 ? 12 : t) : 1
-```
-
-> 17 是历史遗留的「图文」type，实测请求返回 -404，统一映射到 12。
-
-### 7.3 分页：主楼 `replies` 与子回复 `replyOpen`
-
-**两套完全独立的分页**，别搞混：
-
-| | 主楼列表 | 子回复（评论详情内） |
-|---|---|---|
-| data | `replies / replyPage / replyNoMore / replyLoading` | `replyOpen{root,items,shown,page,noMore,loading}` |
-| 首次 | `loadReplies` 5489 | `openReplyDetail` 5462 |
-| 更多 | `loadMoreReplies` 5511 | `loadMoreChildren` 5710 / `moreChildren` 5732 |
-| 页大小 | `REPLY_PAGE_SIZE=10` | `CHILD_PS=20` |
-| 接口 | GET `/x/v2/reply?type&oid&pn&ps=10&sort=2` | GET `/x/v2/reply/reply?type&oid&root&pn&ps=20` |
-| 去重 | `loadMoreReplies` 内 `seen[rpid]` | 重置式（换 root 就换全部） |
-
-**`shown` 递增而不是整表替换**（`replyOpen` 的设计核心）：
-
-- `openReplyDetail` 成功后 `replyOpen.shown = min(4, items.length)` —— 一次只露 4 条。
-- 模板 720-741 用 `v-for="ch in replyOpen.items.slice(0, replyOpen.shown)"`。
-- 「更多回复」只把 `shown` 加 4，**不发请求**（数据已经在 `items` 里了）。
-- 只有 `shown` 追平 `items.length` 且 `!noMore` 时才真的 `loadMoreChildren`。
-
-这样做的理由：评论区整栏只有 274px 宽、266px 高，一次渲染 20 条子回复会明显掉帧。
-
-### 7.4 发表评论
-
-`onComposeReply` 5539 → 系统输入法（独立全屏 miniapp）→ `onWriteReply` 5650 → `onSendReply` 5605 → `postReply` 5615。
-
-关键四点：
-
-1. **`imBusy=true`**（`index.vue:5554` 附近）：系统输入法弹出时 Falcon 会调 `onHide`，而 `onHide` 在播放态会 `hideForBackground` 甚至 `teardown` —— 必须用 `imBusy` 压住。
-2. **键盘避让**：`player.setVideoRect(0, 0, 1, 1)`。不能给 `0,0,0,0`：kmssink 把零宽高当「未设置」→ 回退铺满 480×960 → 盖死键盘（`session.c:5526-5536` 实测表）。
-3. **csrf**：`csrfToken()` 5090 从 storage 读 `bili_jct`。缺失 → `replyStatus='请先在「我的」扫码登录后再评论'`。
-4. 成功后清 `cinText` 并把新评论插到 `replies` 头部（不重拉列表，省一次请求）。
-
-### 7.5 action.js：三连的三条连接口
-
-| 动作 | 函数 | 行号 | 接口 | 备注 |
-|---|---|---|---|---|
-| 读状态 | `fetchViewState` | 93 | GET `/x/web-interface/view` | `parseViewState` 41-66 合并全站总数与本人状态 |
-| 本人三连 | `fetchMine` | 69 | `/x/web-interface/archive/has/like` + `coins` + `favoured` | 三接口并行，`acceptCodes:[-101,0]` |
-| 点赞 | `setLike` | 144 | POST `/x/web-interface/archive/like` | `like=1` 点赞、`like=2` 取消。**发 0 取消不掉** |
-| 投币 | `addCoin` | 158 | POST `/x/web-interface/coin/add` | `multiply` 只认 1/2 |
-| 收藏 | `dealFav` | 178 | POST `/x/v3/fav/resource/deal` | `rid=aid&type=2&add_media_ids&del_media_ids` |
-| 收藏夹列表 | `fetchFavFolders` | 126 | GET `/x/v3/fav/folder/created/list-all` | 未登录 `data=null` → 空表；-101 → `needLogin` |
-
-页面对应：`refreshAct` 5099 / `onToggleLike` 5116 / `onAddCoin` 5147 / `loadFavFolders` 5187 / `onFavPick` 5213。
-
-**已实现但没人调**：`reply.js:191-220 setReplyLike`（POST `/x/v2/reply/action`）。证据：`grep REPLY_ACTION_URL` 只命中 `reply.js:35` 与 `208` 两处；`grep 'rp.likes' / 'liked'` 在 `index.vue` 零命中。→ 见 §11.3。
+## 6. CC 字幕与弹幕链路
+
+### 6.1 CC 字幕
+- **拉轨**：`initExtras`(5775) → `fetchPlayerV2Tracks`(`player_v2.js`) → `rankSubtitleTracks`(`subtitle.js:47` 按语言硬过滤) → `loadCcCues`(5139) 并发取流 + `subtitleFit` / `subtitleKeywordFit` 双打分 → 连续失败则 `pullCcUntilGood`(5368) 最多试 `CC_ROUND_MAX=3` 轮，且已有当前 `cid` 的合格字幕时（`ccHaveGoodCues()` 5134）禁止后续空轮覆盖；全不合格置 `cc.dead=true` 隐藏字幕键。
+- **渲染差异**：`bands()`(2663) 当前传 `cc: false`，常规不扣减底层视频高度；字幕由 `ccOverlayVisible`(2702) 渲染在 `.cc-overlay`（高 `20px`）上（保留 `.cc-bar` `ccBarVisible` 兼容逻辑）。`subtitleText`(2942-2967) 必须在判断 `this._seekNoteAt > 0` **之前** 读取 `this.cc.posMs` 以确保 Vue computed 正确采集依赖，取句时加 `CC_LEAD_MS=260`。
+
+### 6.2 点播弹幕 & 直播实时弹幕
+- **点播**：`loadDmSegment`(4973) 按 6 分钟分片拉 protobuf 弹幕 → `dmUiVisible`（2708，`useWayland=true`）走 UI 泳道 `tickUiDm`(4804) 渲染在 `.dm-layer`（普通态 1015 / 全屏态 1472）；KMS 模式（`useWayland=false`）走 `player.dmFeed / dmMode / dmClear` 交由 native `dm_overlay.c` 烧进 NV12 帧。
+- **直播**：`startLiveDm`(4882) 调 `fetchDanmuInfo` + `libjsapi_livedm.so`（`connect/poll/state/disconnect`）长连接 2243 端口收包，每 250ms 通过 `parseLiveDanmuPacket` 写入 `dm.list`。
 
 ---
 
-## 8. 播放几何
+## 7. 网络模块：B 站接口、GitCode 更新/公告/工单、赞助与输入法避让
 
-### 8.1 一句话
+### 7.1 B 站唯一出口（`services/bili/client.js`）
+- GET 走 `jsapi.http`，WBI `navRequest` 三趟短退避 + 双栈兜底（`jsapi.http → libcurl → jsapi.http`）。
+- **Form POST 必须走 `libjsapi_httpjson.so`**（`client.js` `postForm` 内部统一补 `BILI_API`），因 `jsapi.http` 会二次 JSON 序列化。
+- 已接入模块：评论主楼与子楼分页（`reply.js`，**v1.0.x 已接入评论点赞 `toggleReplyLike` 7924**）、点赞/投币/收藏（`action.js`）、作者主页与云端历史（`space.js`，tick 每 15s 自动上报一次 `HISTORY_REPORT_INTERVAL_MS`）、私信会话与发送（`message.js`）。
+- **图片域名归一（`services/imgurl.js`）**：设备端 `i0/i1/i2.hdslb.com` 解析异常，须过 `normalizeImageUrl()` 转 `archive.biliimg.com`。
 
-中列高 = 视频洞 + 字幕带（`bands.video + bands.cc`）**恒等于视口高**；运行期只有「开关字幕」（±18px）和「进出沉浸」（只平移不改尺寸）会改矩形。
+### 7.2 双源更新（`services/updater.js`）
+- `APP_VERSION = '1.0.4'`（须与 `package.json` 严格一致，单测断言）。
+- 检测顺序 `SOURCES`（49-64）：**GitCode 主源**（`https://api.gitcode.com/api/v5/repos/dz56dz/BiliNext/releases/latest`）→ **GitHub 备源**（`https://api.github.com/repos/56dz/BiliNext/releases/latest`）。
+- 仅使用 `/releases/latest` 并过滤 `release_status === 'pre'`，绝不提示 prerelease / draft；资产固定匹配 `BiliNext.amr`，支持自动/手动检测、`extractFilePath`、`downloadFileToDisk` 与 `installAmr`。
 
-### 8.2 `bands` 是怎么算的
+### 7.3 在线公告 & 工单反馈 & 赞助二维码
+1. **在线公告（`services/announcement.js`）**：拉取 `dz56dz/BiliNext-Announcement` Git Tree（`系统公告/*.md` 全部 + `普通公告/*.md` 最新一条），以 `<path>@<sha>` 为 ID 持久化已忽略列表；设置 → 关于与更新 → 「公告列表」调 `fetchAllAnnouncements()` 展示全部历史公告。
+2. **工单反馈（`services/feedback.js` + `index.vue:9344-9532`）**：
+   - 入口：首页/热门顶部搜索栏右侧「工单反馈」按钮（`423`/`514`），弹出整页填表弹窗 `.tk-card`（`158`）；
+   - 打开 `onOpenTicket()` 时先用 `buildProfile` 猜机型，再异步调 `player.getHardwareInfo()` + `player.getConnectedBluetoothMac()` 自动回填型号/主板/内核与蓝牙状态（用户手动点切换 `modelPicked` 后优先保留用户选择）；
+   - 提交 `submitFeedback()`：收集最近 30 分钟 `getRecentLogs(FEEDBACK_LOG_WINDOW_MS)` 与 `player.logTail(8192)`（`filterNativeLogWindow` 仅保留末尾 `1800s`），统一经 `sanitizeLogText()` 脱敏 `SESSDATA/bili_jct/DedeUserID/Cookie/access_token/FEEDBACK_TOKEN`，向 `https://api.gitcode.com/api/v5/repos/dz56dz/issues`（`FEEDBACK_OWNER='dz56dz'`，body 传 `repo='BiliNext-Report'`）POST 创建 Issue。
+   - **注意**：`src/services/feedback.js:32` 中的 `FEEDBACK_TOKEN` 是仅含 `BiliNext-Report` Issue 推送权限的专用 token，**不可打印进日志，也不可随意删除**。
+3. **赞助开发者（`index.vue:224-240, 790, 9534-9540`）**：
+   - 「设置 → 关于与更新」第一项为「赞助开发者，赞赏页能留言提需求」，点击打开 `sponsorVisible` 整页弹窗，展示预裁剪好的纯白底居中微信赞赏码 [sponsor_qr.png](file:///d:/Users/Daniel/code/antigravity/hassui/x6pro/BiliNext/src/assets/sponsor_qr.png)（467×467）；样式 `.sp-qr-box` 内边距已按规范使用 `0.625vw / 2.2556vh`（禁用非 `1px` 的 `px`）。
 
-`play_chrome.js:197-240 planBands(opts)`：
+### 7.4 发表评论与键盘避让（DRM vs Wayland）
 
-```js
-total = max(CHROME_MIN_VIDEO, totalH)         // 80px 地板
-full  = o.full === true && !live
-chrome= o.chrome !== false && !live
-wantCc= o.cc === true && !live
-ccOwn = wantCc && (!full || ccFull)
-top   = chrome ? topH : 0                      // 页面传 0
-bar   = chrome ? barH : 0                      // 页面传 0（3.5.12 起）
-cc    = ccOwn ? ccH : 0                        // 18
-// 溢出时先吃 cc、再吃 top、再吃 bar
-video = total - top - cc - bar
-```
-
-页面里的实参（`index.vue:1737-1763`）：
-
-```js
-planBands({
-  totalH: this.L.num.height,   // 266
-  chrome: true,                // 恒 true
-  cc: this.ccActive,           // 只由它控制 ±18
-  live: this.isLivePlay,
-  full: false,                 // 全屏面板已下线
-  ccFull: true, topH: 0, ccH: CC_BAND_H, barH: 0,
-})
-```
-
-> 历史：`barH` 曾经是 30（中列底部一条进度条），3.5.12 下线移到左列后传 0。`stageStyle`/`ccBarStyle` 里如果看到 30 的痕迹，那是死代码。
-
-`videoReserve`（`play_chrome.js:496`）：把 `bands` 翻译成「底部要让出多少」给 native 用。X6 `barOverlay:false` → 不许 UI 浮在画面上，所以 `reserve = cc + bar`。
-
-### 8.3 从 `bands` 到平面矩形
-
-```
-bands.video / bands.cc          （CSS 像素，给 UI 用）
-   ↓ bandBox(area, {top, cc, bar})        play_chrome.js:261
-{x, y, width, height}            （逻辑坐标，中列带内）
-   ↓ playVideoRectsFor(w, h, profile, live, box)   device_profile.js
-{x, y, width, height} 物理矩形     （已含 PANEL_X_OFFSET=107 / yoffset）
-   ↓ player.setVideoRect(x,y,w,h)        player.js:387
-native PB2_CMD_SET_RECT          session.c:5500
-```
-
-**页面侧唯一实现**：`buildVideoRect` 3613-3651。它必须与 `videoBoxStyle` 1834 逐像素一致，否则会出现「DOM 挖的洞和平面不重合」→ 边缘露出下半截视频或黑边。
-
-`buildVideoRect` 的两个分支：
-
-```js
-colH = p.layout.play.videoH + p.layout.play.seekH        // seekH 恒 0
-area = ui.side ? {x:0, y:0, width:logical.width, height:colH}   // 沉浸：整宽
-                : {x:videoArea.x, y:videoArea.y, width:videoArea.width, height:colH}
-box  = bandBox(area, {top:b.top, cc:videoReserve(b, p.barOverlay), bar:0})
-rects= playVideoRectsFor(s.width||640, s.height||360, p, s.live===true, box)
-return { physical: rects, cropX: 0, cropY: 0 }
-```
-
-**cropX/cropY 恒 0**：3.5.x 曾用裁剪对齐，实测在 mppvideodec 上会和 swScale 打架出绿边，已弃用。注释 3613 附近：「矩形必须 fit 到画面本身，否则 add-borders 补 YUV=0 绿幕」。
-
-### 8.4 `applyVideoGeometry`：唯一的下发闸门
-
-`index.vue:3654-3729` —— **所有** setVideoRect 都过这里，它有三道闸：
-
-```js
-// 闸 1：只允许两种 tag
-if (tag !== 'cc' && tag !== 'side-on' && tag !== 'side-off') {
-  logWarn('[chrome] 几何恒定，跳过 setVideoRect (' + tag + ')'); return true
-}
-
-// 闸 2：state 不在可改状态 → 记脏，等 tick 补
-if (state !== 'playing' && state !== 'paused') {
-  this._rectDirty = true; this._rectPendingReason = tag; return true
-}
-
-// 闸 3：同值短路（防连点刷爆）
-key = x+','+y+','+w+','+h
-if (key === this._rectKey) return true
-if (player.setVideoRect(...).ok) { this._rectKey = key; logWarn('[chrome] rect ' + key + ' (reason)') }
-```
-
-**会被闸 1 拦掉并打日志的 tag**（历史遗留调用点，看到日志不用管）：`'chrome-show' / 'chrome-hide'`（`setChrome` 3539 里调，恒被跳过）、`'full-on' / 'full-off'`。
-
-**`_rectKey` 必须清空的两个时刻**：
-
-| 时刻 | 行号 | 原因 |
-|---|---|---|
-| `onPlayItem` 成功后 | ~2934 | 3.5.28 事故：残留上一支的矮矩形 → 同值短路 → 平面停整列高 → 字幕被盖住 |
-| `teardown` | 6275 | 换页面 |
-
-### 8.5 为什么低频
-
-因为**每次改矩形 = 拆管线重建**。X6 Pro 上实测 0.4~0.6s 黑屏。根因（`session.c:5542-5550` 注释）：kmssink 的 `render-rectangle` 是**单向棘轮** —— 缩小立即生效（240×427 → 1×1 OK），放大完全无效（1×1 → 240×427 试了 6 轮全停 1×1，PAUSED 循环 / sink READY / PLAYING / NULL 全部无效），唯一出路是 seek 重建。
-
-所以产品层面接受了三条硬约束：
-
-1. **控件显隐不改几何**（`setChrome` 调 `applyVideoGeometry('chrome-*')` 但被闸 1 跳过 —— 这就是故意的）。
-2. **沉浸态只平移不改尺寸**（30 物理像素）：native 认 `size_same` 走 GStreamer overlay 快路径，日志 `SET_RECT ... via overlay [move only, no rebuild] (took=0ms)`。
-3. **字幕开关是唯一被允许的重建**（±18px），并明确接受黑屏。
+- 播放态点输入框走 `onComposeReply`(8017)：设 `this.imBusy = true` 压住系统输入法拉起时的 `onHide` 误触发 `teardown`；调用 `player.setVideoRect(0, 0, 1, 1)` 隐藏视频，结束后在 `finally` 恢复 `phys` 矩形。
+- **native 侧分流（`session.c:6106-6135`）**：
+  - `use_wayland == 0`（DRM/KMS）：设 `<0,0,1,1>`（绝对不能 `0×0`，kmssink 会回退全屏盖死键盘）；恢复时因 `render-rectangle` 只读且是单向棘轮（只能缩不能放），native 触发原地 seek 重建，暂停态须先设属性再脉冲 `PLAYING` 200ms。
+  - `use_wayland == 1`（Wayland）：**严禁 `1×1`**（`gstwaylandsink` 会算出 `res.h=0` 引发 Weston 致命协议错误卡死设备），改为保持合法尺寸（`>=32×32`）并将 subsurface 移至 `(2000, 2000)`，关闭键盘时移回原位，**无需重建管线**。
 
 ---
 
-## 9. 构建与部署
+## 8. 播放几何与多机型参数
 
-### 9.1 命令速查
+- **核心纯逻辑**：`device_profile.js` + `layout.js` + `play_chrome.js`。
+- **机型预设（`device_profile.js:67-130`）**：
 
-| 目的 | 命令 | 备注 |
-|---|---|---|
-| 构建 AMR | `cd PenBili && node ../env/node_modules/aiot-vue-cli/src/cli.js -q -p` | =`npm run build`；`-q` 静默 `-p` 生产 |
-| 开发构建 | 去掉 `-q -p` | `npm run build:dev` |
-| 交叉编译 native | `npm run native` | = `powershell -File native/build.ps1` |
-| 单测 | `npm test` | `node test/run.js`，320 条 |
-| 部署 | `npm run deploy` | = `tools/deploy.ps1`，7 步 |
-| WSL 一键 | `NODE_BIN=$PWD/node_modules/node/bin/node.exe bash tools/build-wsl.sh` | |
+| 机型名 | 分辨率 (`cfg`) | `planeId` | `swScale` | `panelXOffset` | `barOverlay` | 识别正则关键词 |
+|---|---|---|---|---|---|---|
+| `x6p` (默认兜底) | 960×266 | `76` (固定) | `0` | `107` | `false` | `YDPX6 / X6 Pro / X6 / Melon` |
+| `x7p` | 936×280 | `-1` (自动) | `2` | `0` | `true` | `YDPX7 Pro / YDPX7P / X7 Pro / YDPY02 / RK3562_Y02 / Y02` |
+| `x7` | 960×266 | `-1` (自动) | `2` | `107` (居中算) | `true` | `YDPX7(?! Pro\|P) / X7 / YDPY01 / Y01 / Orange` |
+| `p5` | 960×266 | `-1` (自动) | `0` | `107` (居中算) | `true` | `YDPP5 / P5 / Almond` |
 
-**Node 版本必须是 18**：22+ 报 `No such module: http_parser`（aiot-vue-cli 1.0.32 的绑定）。
-
-### 9.2 产物
-
-| 产物 | 路径 | 说明 |
-|---|---|---|
-| AMR 包 | `PenBili/8002026110200001.3_6_2.amr` | ≈273KB，落在包根（无 vue.config.js / outDir） |
-| 中间件 | `PenBili/libs/libjsapi_player2.so` 等 | zig 交叉编译产物，打包进 AMR |
-
-已存在的历史产物：`8002026110200001.3_5_28.amr` … `3_6_2.amr`（12 个）+ `PenBili.amr`。`deploy.ps1` 取最新 `PenBili*.amr`，回退 `appid.*.amr`。
-
-### 9.3 native 交叉编译（`native/build.ps1`）
-
-- zig 定位：`$env:ZIG_EXE` → `../env/pyzig/ziglang/zig.exe`
-- target：`-Target arm|aarch64`，默认 aarch64（`$env:PENBILI_TARGET`）
-- aarch64 用 `aarch64-linux-gnu.2.17` + `native/stubs-aarch64` + `native/stubs-aarch64-gst`
-- **X6 Pro 必须 `-DPENBILI_KMS_ONLY=1`**（无 `/dev/fb0`）
-
-产物三个：
-
-| 文件 | 用途 |
-|---|---|
-| `libjsapi_player2.so` | 主实现（进程内 GStreamer）；会话级状态在 `session/session.c` |
-| `libjsapi_player.so` | 旧回退（fb0 + aplay），X6 不可用 |
-| `libjsapi_httpjson.so` | 原始 form POST + 二进制 GET |
-
-源文件树：`httpjson.c / player.c / jsapi_player2.c / session/{session,cmd}.c / video/{kms_plane,dm_overlay}.c / source/src_http.c / audio/audio_out.c / core/{queue,clock,log}.c`。
-
-### 9.4 部署 7 步（`tools/deploy.ps1`）
-
-`adb` 定位顺序（21-24）：`$env:BILI_ADB` → PATH → `../env/adb/adb.exe`。
-
-| 步 | 动作 | 判据 |
-|---|---|---|
-| 1/7 | 查设备 | `adb devices` 有且仅一台 |
-| 2/7 | 取最新 AMR + 校验 ELF | `python tools/inspect_elf.py` 查两个 .so |
-| 3/7 | push 到 `/tmp/bili_app.amr` → `miniapp_cli install` | **必须匹配 ret:0，否则 throw** |
-| 4/7 | `miniapp_cli start 8080222437664451`（先切桌面） | |
-| 5/7 | `miniapp_cli start 8002026110200001 index` | 页面名**不带 `--`** |
-| 6/7 | captureFB / capture 取证 | 落 `profiles\evidence` |
-| 7/7 | 两次进出残留检查 + 关闭自检种子 | |
-
-**换版本前必须 `kill -9 /usr/bin/miniapp`**，否则 install 报占用。
-
-### 9.5 日志
-
-| 路径 | 内容 |
-|---|---|
-| `/userdata/applog/DictPen_*.log` | 设备主日志（旧文档写 `YD_PEN_APP.log`，两种都存在） |
-| 过滤 | `grep -a '[bili]'`、`grep -a 'ImageLoader'`、`grep -a 'dynamic_load_jsapi'` |
-
-**必须 `grep -a`**：日志含二进制字节，不加 `-a` 会被当 binary file 跳过。
-
-**只有 `warn`/`error` 落盘**（`storage.js:100-107`：`export function logWarn(msg){ console.warn(msg) }`）。`console.log` 不进设备日志 —— 调试时写 `logWarn`。
-
-验证视频上屏：
-
-```
-grep -a 'Esmart1-win0' -A9 /sys/kernel/debug/dri/0/summary
-```
-
-### 9.6 触摸（无 input tap）
-
-只有 `send_event touch press/release X Y`。坐标换算（`tools/tap.sh`）：
-
-```
-ABS_X = round(screen_y * 480 / 266)
-ABS_Y = 960 - screen_x
-```
-
-### 9.7 ⚠ 静音要求（当前会话硬约束）
-
-**用户此刻在上课，设备必须保持静音。** 任何操作都不得：
-
-- 写 ALSA 音量（权威源 `card1 Master` numid 54，**代码永不写 Master**）；
-- 起播有声内容；
-- 调 `setSound` / `bluealsa`。
-
-native 侧只有在 `Playback Path == OFF` 时才切 SPK，正常路径不主动改路由。调试用 `kmsProbe` / `logTail`，不要用播放验证。
-
-### 9.8 屏幕保活
-
-`startKeepScreen` 6321 / `stopKeepScreen` 6336，`KEEP_INTERVAL_MS=20000`。`hal-screen keep` 只续 30s 窗口；30s 调暗、60s 熄屏。深熄态 `bl_power=4` 要**连发两次**。**`onHide` 必须停保活**（6377 段），否则后台一直亮着。
----
-
-## 10. Falcon UI 方言坑清单
-
-这一节是**写代码前的检查表**。每一条都在真机上出过事，注释里能查到事故编号。
-
-### 10.1 结构 / 样式（会让整页黑屏的那类）
-
-| # | 坑 | 正确做法 | 证据 |
-|---|---|---|---|
-| 1 | 没有 `<style>` 块的 .vue，样式规则**根本不进 bundle** | 每个 .vue 必须有 `<style lang="less" scoped>` | `index.vue:6986-6990` 注释「无 style 块 → 规则不进 bundle → 全黑」（2026-09-22 真机） |
-| 2 | 样式块首行必须 `import "base.less"` | 照抄现有页面 | `base.less:14` 铁律 |
-| 3 | `scoped` **不是真隔离**：实际全局合并 | 每个页面用**自己的类名前缀**（本页是 `p*`/`reply-*`/`cc-*`/`dm-*`/`rv-*`） | `base.less:14` |
-| 4 | Weex 只支持**单类名选择器** | 不写 `.a .b`、不写 `.a.b`、不写属性选择器 | 全库无后代选择器 |
-| 5 | 大面积重绘会**清视口**（透明背景才保得住 fb 像素） | 播放态根节点套 `.page-live`（background 透明） | `base.less:35-37`、`index.vue:4` |
-| 6 | `text` 内容换行即不渲染 | `<text>{{x}}</text>` 写一行 | `base.less` 铁律段 |
-| 7 | 图标字体 `falcon-icons` **不在包里** | 用 `assets/icons/*.png` + `<image>` | `index.vue:1014` 注释 |
-
-### 10.2 布局
-
-| # | 坑 | 正确做法 |
-|---|---|---|
-| 8 | 容器默认 `flex-direction: column` | 横向要显式写 `flex-direction: row` |
-| 9 | `flex: 1` 简写**无效** | 写三连：`flex-grow: 1; flex-shrink: 1; flex-basis: 0`（`.pctrl-btn` 就是这么等分的，`README:780`） |
-| 10 | **没有可靠的 `position: absolute` / `z-index`** | 浮层一律用 `v-if` 整栏替换（评论详情 720、互动面板 627、收藏夹 666） |
-| 11 | 反过来的坑：`v-if` 关掉一块会让兄弟节点重排 | 沉浸态用 `.pside-fill` **占位不渲染内容**（106 / 619） |
-| 12 | 不渲染的区域会露出**上一屏 fb 残留** | 该占的像素必须占（直播右列 `.pright-fill` 848） |
-| 13 | `scroller` 靠**自己测到的**尺寸工作，内容变高不会自动重测 | 网格要留 4~12px 余量（`x7pro-adaptation.md:136`） |
-
-**尺寸单位**（`docs/units.md`）：1vw = 9.6px、1vh = 2.66px。
-
-- 横向用 `vw`：`1.0417vw ≈ 1 逻辑像素`。
-- 纵向用 `vh`。
-- **字号不许写 px**（0 处）。
-- 刻意保留 159 处 px：17 处 KMS 对齐矩形、102 处二维码点阵、28 处零值/1px hairline。
-- 近正方形元素**两个方向都用 vw**（否则 960:266 的非等比会把圆压成椭圆）。
-
-### 10.3 数据 / 渲染
-
-| # | 坑 | 正确做法 | 证据 |
-|---|---|---|---|
-| 14 | 展示文案写在 **method** 里 → 渲染成 `function bound xxx` | 文案放 `data()` 或 `computed` | 方言硬约束 |
-| 15 | `this.$set(obj, k, v)` **不触发重渲染** | 替换整个对象/数组（`onFavPick` 5236-5245 用 `map` 复制） | `index.vue:5231-5234` 真机记录 |
-| 16 | `:class` 里**调用方法**没有先例，行为不可靠 | 预先算成 computed（`loadDot0/1/2` 5265-5273） | `index.vue` 注释 |
-| 17 | 跨 `<template>` / `<div>` 的 `v-else-if` 链**支持不稳** | 每条分支写**独立互斥 v-if**（互动面板 620-664、ep-tabs 698） | 注释明说「v-else 分支照样渲染 → 面板叠成一团」 |
-| 18 | `template v-for` + 内层 `v-for` 真机**只渲染第一组** | 扁平化成一维数组（`epSeasonRows` 2143-2160） | `index.vue` 注释 |
-| 19 | 带 `lines: N` 的 `text` 放进 `scroller` 会**先截断再滚**，等于白滚 | 折叠/展开切换**不同的类**（`desc-text-fold` ⇄ `desc-text`） | `base.less:1768`、`index.vue:746` |
-| 20 | `lines` 是 Weex 专属样式，不是标准 CSS | 只和 `text-overflow: ellipsis` 一起用 | `base.less:1775-1778` |
-| 21 | 没有可靠的 `@keyframes` / `transform` | 用 `setInterval` 120ms 改样式做动画（`startLoadingAnim` 2271，`loadAnim` 1886） | `index.vue:565/1359/2269` 三处注释 |
-| 22 | `touchmove` 快滑**丢事件**（x=100→420 应 80.6% 只收到 66%） | 用原生 `<seekbar>`（设备里是 `JQuick::WXExternalSlider`） | `index.vue:5252-5261` |
-| 23 | 点击**不一定从子节点冒泡** | 父子都绑 `@click`（`.pvideo` 560 与 `<hole>` 563），并用 60ms 连点闸 | `onVideoTap` 4901-4939 |
-
-### 10.4 生命周期 / API
-
-| # | 坑 | 正确做法 | 证据 |
-|---|---|---|---|
-| 24 | `onHide` / `onUnload` **可能不回调** | 关键清理不依赖它们；`teardown` 由 ops 主动调 | `base-page.js:1-59`（`release()` 兜底） |
-| 25 | 弹系统输入法会触发 `onHide` → 播放页被 `hideForBackground` 甚至 teardown | `imBusy=true` 压住 | `index.vue:5554` 附近 |
-| 26 | `$falcon.navBack` **可能不存在** | 本项目**根本不用它**：单页应用，返回 = `onBack()` 5741（纯状态切换） | `grep navBack / closePageByName` 在 `src/` **零命中** |
-| 27 | `$falcon.env` 报的屏幕尺寸**不可信**（报面板 480×960） | `buildProfile({env})` 内部回退机型预设 | `app.js:16-27` |
-| 28 | `console.log` **不落盘** | 调试用 `logWarn`（内部 `console.warn`） | `storage.js:100-107` |
-| 29 | 定时器不清理会跨会话泄漏 | 统一走 `this._timers` / `_intervals` 登记簿，`teardown` 6275 清 | |
-
-**可用的 `$falcon` API**（源码里实际出现过的全集，别猜别的）：
-
-`navTo` / `env` / `App` / `Page` / `on` / `off` / `jsapi` / `useDefaultBasePageClass`
-
-### 10.5 原生 / 平面相关（会让画面出错的那类）
-
-| # | 坑 | 正确做法 | 证据 |
-|---|---|---|---|
-| 30 | 视频平面 zpos 高于 UI，**DOM 盖不住画面** | 让 UI 像素或烧进帧（全文核心约束） | `player.js:400-430` 注释 |
-| 31 | 零宽高的 `setRect` **不会隐藏**，会回退全屏 | 隐藏一律用 `1×1` 放在 (0,0) | `session.c:5526-5536` 实测表 |
-| 32 | `render-rectangle` 只能缩不能放（单向棘轮） | 要放大只能 seek 重建 | `session.c:5542-5550` |
-| 33 | 改矩形时管线还没起，命令被**直接丢弃** | 先记 `_rectDirty`，等 tick 补发 | `session.c` `'SET_RECT ignored: no live pipeline'` |
-| 34 | 矩形必须**贴合画面比例** | 交给 `playVideoRectsFor`，别手算 | `buildVideoRect` 3613 注释（否则 add-borders 补 YUV=0 → 绿幕） |
+- **env 可信门限**：`$falcon.env` 常误报物理面板尺寸 `480×960`，仅当 `envW >= 600 && envW / envH >= 2.2` 时才采信；当 `env.model` 为空或 `"HaaS UI"` 且无 `bili_device_profile` 手动覆盖时，`ensureProfile()` 异步读取 `player.getHardwareInfo()`（读取 `/proc/device-tree/model` 与 `/etc/os-release`）防止 X7 固件回落成 X6 Pro。
+- **几何下发闸门 `applyVideoGeometry(reason)`（`index.vue:5572-5648`）**：
+  1. 只允许 `'cc'` / `'side-on'` / `'side-off'` / `'zoom'` 四种 tag；
+  2. 仅在 `playing` / `paused` 态直接下发，否则记 `_rectDirty` 等 `tick` 补发；
+  3. 比较 `_rectKey` 同值短路；
+  4. **前后台切换（`hideForBackground` 5696 / `reopenForForeground` 5723）**：点播退后台直接 `closeSession` + 记录 `_bgPosMs`，回前台用 `reopenSession` 重建，彻底避免运行期改 caps 导致画面压扁（直播与取流中保持不关）。
 
 ---
 
-## 11. 已知 bug / 易错点
+## 9. 构建、原生编译、测试与部署
 
-分三类：**已确认的缺陷**（可修）、**已知取舍**（不是 bug，别「修」）、**历史事故**（改代码时别踩回去）。
+### 9.1 命令速查（在 `BiliNext/` 目录执行）
 
-### 11.1 已修复 ①：字幕与画面不同步（三症状，3.6.3~3.6.6）
-
-> **状态：已修复并真机验证**（用户 m01791 的三个症状全部覆盖）。
-> 下面保留原始病灶分析（它仍是理解这块的前提），修法在 §11.1.1~§11.1.4。
-
-**用户实测症状（m01791，逐字）**：「在开始播放后，没拉进度条时，字幕慢于画面0.5秒；
-在拉动进度条后，字幕还是没有出现，需要关闭再开启才会出现，并且在出现后字幕快于视频0.5-1秒」。
-
-### 11.1.0 原始病灶：seek 之后字幕比画面早 300~500ms
-
-**症状**：拖进度条松手，画面黑着，字幕已经跳到落点那句；画面出来后字幕超前一点点，
-下一次 tick（最多 1s）才追平。看 1~2 秒的错位，快速连拖时更明显。
-
-**病灶**：`index.vue:5394`
-
-```js
-// seekTo 成功分支（5344-5402 的末尾）
-this.play.positionMs = r.positionMs;
-this._ccAnchor = { pos: r.positionMs, at: Date.now(), frozen: false };   // ← 这里
-```
-
-**为什么错**：`play_session.seekTo` 780 **不等落点**就返回了 ——
-它只是把 `PB2_CMD_SEEK` 投递给 worker（`player.js:355` 注释：「v2 侧立即返回，
-实际 seek 在 worker 线程做覆盖式 debounce；JS 层不需要也不能 await 落点」）。
-此刻管线正在拆、ffmpeg 正在重起，**画面还有 550~620ms 才出来**，
-但 `frozen` 已经被置成 `false` ——
-`_ccClock`（250ms）下一拍就按**墙钟**从 `r.positionMs` 外推：
-
-```
-cc.posMs = a.pos + min(1200, now - a.at)
-```
-
-于是字幕以真实时间往前走，画面还停在黑屏。差值 = 首帧剩余时间 ≈ **300~500ms**
-（550~620ms 里已经过去了 100~250ms）。
-
-**为什么 tick 兜不住**：tick 4483 确实会在 `seekBusy` 时把 `frozen` 置回 `true`，
-但 tick 是 **1s 一次**。5394 到下一个 tick 之间那一拍 250ms 钟已经跑过了。
-所以这不是「完全没管」，而是「管晚了一拍」。
-
-**正确写法**（三选一，从保守到激进）：
-
-```js
-// 方案 A（最小改动）：落点未知就别解冻
-this._ccAnchor = { pos: r.positionMs, at: Date.now(), frozen: true };
-// 解冻交给 tick 的「seek 首帧到达」分支（4700-4729），它会把 frozen 重算成 st.state !== 'playing'
-
-// 方案 B：条件和 tick 对齐
-this._ccAnchor = { pos: r.positionMs, at: Date.now(), frozen: this._seekNoteAt > 0 || this.play.state !== 'playing' };
-
-// 方案 C：别在 seekTo 末尾碰锚点，让 _seekNoteAt 生命周期独占它（需要同步改 subtitleText 的压制条件）
-```
-
-**验证方法**：拖一次进度条，`grep -a 'seekTo' / 'seek 首帧到达' `看两行日志的 `ccDelta` 字段 ——
-日志里已经带了 `cc=.. anchor=.. ccDelta=`（4679-4729），正常应 ~0，出 bug 时是负数（字幕超前）。
-
-### 11.1.1 修复 A（3.6.3）：seek 首帧判据要真的看到帧
-
-**现象**：真机每一条「seek 首帧到达」日志都是 `frames=0`，耗时 1187~1838ms。
-
-**原因**：`session.c` 的 do_seek 收尾顺序是 `patch_position(clamped)` → `patch_seek(0, clamped)` →
-`pb2_probe_reset()`：**pending 落回与帧计数归零是同一瞬间**，而 `seekNoteDone()` 的 B 分支
-`sawPending && (grew || nearTarget)` 里 `nearTarget` 因位置被 patch 成落点而恒真 →
-画面还在重建就判「首帧到达」→ `_seekNoteAt` 归零 → `subtitleText` 的 seek 门解除 → 字幕先张嘴。
-
-**修法**（`index.vue` tick 的 seek 段）：
-
-```js
-const frameReady = Number(st.frames) > 0;
-if (frameReady && seekNoteDone(st, this._seekFrames0, this._seekNoteTarget, SEEK_LAND_NEAR_MS, this._seekSawPending)) {
-```
-
-`pb2_probe_reset()` 保证帧计数从 0 起算，所以 `frames > 0` 等价于「新管线真的出过帧」。
-同时 `seekTo` 末尾的重锚改成 `frozen: true`，解冻交给 tick —— 不要在一次 `await` 返回后就解冻。
-
-### 11.1.2 修复 B（3.6.4）：位置毛刺不许把锚点钉到片头
-
-**现象**：关字幕再打开，字幕跳到片头附近（真机 cc 从 43023 掉到 115）。
-
-**原因**：`teardown_pipeline_ex()`（`session.c:2990`）会把 `positionMs` patch 成 0，
-任何重建（SET_RECT / 看门狗 recover）都会让 status 短暂报 `positionMs=0`；
-`onCcToggle` 重锚时读 `this.play.positionMs`，撞上这个毛刺就把锚点钉到 0。
-
-**修法**（三层）：
-
-1. 常量 `POS_GLITCH_MS = 5000` + `_lastGoodPos`：tick 里若 `_lastGoodPos - st.positionMs > POS_GLITCH_MS`
-   （且不在 seek 中）就沿用 `_lastGoodPos`，并打一条 `[bili] 位置毛刺：…`。
-2. `onCcToggle` 重锚时 `nowPos <= 0 && _lastGoodPos > 0` → 用 `_lastGoodPos` 兜底。
-3. `resetExtras()` 必须清 `_lastGoodPos`，否则换片后新片开头位置小于上一支末位置会被误判成向后跳。
-
-### 11.1.3 修复 C（3.6.5）：重试链不许抹掉已经好的字幕 + 并发去重
-
-**现象**：拖动进度条后字幕不出现，必须关再开才回来。真机日志（13:44:04 → 13:44:06）：
-第 2 轮 `[cc] loaded 43 cues`，**2.1 秒后**第 3 轮 `候选全部不合格` 把 43 条覆盖成 `[]`，
-`ccActive` 掉成 0，之后再没恢复。
-
-**原因**：`loadCcCues` 的三个失败分支（`!cands.length` / `!best` / `!best.good`）都会无条件清空 `cc.cues`；
-而 `pullCcUntilGood` 在不同入口（`initExtras` 自动拉 + 用户点字幕键 `reloadCc` + 切集 + 登录补拉）
-可能**并发两条链**，各自轮次计数不同步，后到的那条空手结果把先到的好结果抹了。
-
-**修法**：
-
-1. 新方法 `ccHaveGoodCues()`：`cc.cues.length > 0 && cur > 0 && cc.cid === cur`。
-2. 三个失败分支**前面**都插一道 `if (this.ccHaveGoodCues()) { logWarn(...); return true; }`。
-   已经有一份属于当前 cid 的好字幕时，任何一轮失败都不许动它。
-3. `pullCcUntilGood` 开头 `const myChain = ++this.cc.chain;`，循环里的守卫改成
-   `if (this.gen !== myGen || myChain !== this.cc.chain) return false;` —— 只有最后一条链能落库。
-   `cc.chain` 在 data 里、`resetExtras()` 里清零。
-4. 成功落库时立刻重锚（cues 是并发下载完才写的，写的那一刻必须重对时钟）。
-
-### 11.1.4 修复 D（3.6.6）：computed 的依赖必须被无条件采集 ★ 最隐蔽的一条
-
-**现象**：seek 之后画面早就恢复了，`ccA=1 ccO=1 cues=99`、cc 一直贴着 pos、
-探针按 pos 算出的 `exp` 非空，**但 subtitleText 恒为空串，连续 6 秒不恢复**；关再开立刻正常。
-
-**原因**：`subtitleText` 是 **Vue computed**，依赖只在**求值那一刻**采集。
-3.6.1 把 seek 门放在取句之前：
-
-```js
-if (this._seekNoteAt > 0) return '';   // ← 在这里早退
-return cueAt(this.cc.cues, this.cc.posMs + CC_LEAD_MS);
-```
-
-seek 窗口里它提前 return，**根本没读到 `this.cc.posMs`** → cc.posMs 没进依赖表。
-而 `this._seekNoteAt` 是普通实例属性（不在 `data` 里、非响应式），tick 把它归零不触发任何失效；
-之后 cc.posMs 每 250ms 变化也不在依赖里 → **computed 永久返回缓存的空串**，
-直到用户关再开（`cc.on` 变了，命中 `ccActive` 的依赖）才重新求值。
-
-**修法**：先把位置读出来，让 `cc.posMs` 无论如何都进依赖表，再判门：
-
-```js
-const ccPos = this.cc.posMs;
-if (this._seekNoteAt > 0) return '';
-return cueAt(this.cc.cues, ccPos + CC_LEAD_MS);
-```
-
-> **这是本仓最容易复发的一类 bug**：任何「computed 里按某个非响应式开关提前 return」的写法，
-> 都要保证它关心的响应式字段在 return 之前已经被读过。`test/run.js` 已有断言锁这一条。
-
-### 11.1.5 修复 E（3.6.5）：取句提前量 CC_LEAD_MS
-
-`cctrace` 探针在健康阶段实测 `dcc = cc.posMs - positionMs` 稳定在 **-170~-290ms**
-（一半是 250ms 字幕钟的采样台阶，一半是 Falcon 文字层比 KMS 视频平面晚一帧）。
-所以 `subtitleText` 取句时用 `ccPos + CC_LEAD_MS`（260ms）—— **只决定显示哪一句**，
-`cc.posMs` 本身不动，探针的 dcc 口径不受影响。上限别超过 400，否则句间空档会被吃掉。
-
-### 11.1.6 复测判据（`ccTrace` 探针）
-
-种子：`{"version":1,"enabled":true,"autotest":true,"ccTrace":12}`（见 §9）。日志里看 `[cctrace]`：
-
-| 字段 | 含义 | 合格线 |
+| 目的 | 命令 / 注意事项 | 备注 |
 |---|---|---|
-| `cues=` `ccA=` `ccO=` | 字幕可用性 | 必须 `>0` / `1` / `1`，否则这一轮无效（探针会自己换片） |
-| `gate=1` 期间的 `len` | seek 窗口 | **必须恒为 0** |
-| 首帧之后 `len` | 字幕有没有出来 | **必须 >0**（3.6.6 修的就是这里恒为 0） |
-| `dcc` | cc.posMs − pos | 健康阶段 -100~-300ms 正常 |
-| 关再开那一瞬 `cc` vs `pos` | 重锚是否及时 | 差值 < 400ms |
+| **单测** | `node test/run.js`（可用系统 Node 24） | **377 条用例**（含 QR/布局/机型/工单/设置/字幕/状态机/less `px` 合规） |
+| **AMR 构建** | 先删 `.falcon_`：`Remove-Item -Recurse -Force .falcon_`<br>再用 **Node 18** 执行：`..\env\node18\node-v18.20.8-win-x64\node.exe ..\env\node_modules\aiot-vue-cli\src\cli.js -q -p` | 系统 Node 22+ 会报 `No such module: http_parser`；Windows 不先删 `.falcon_` 会遇到 `EPERM rmdir`；需同步把 `8002026120800001.<ver>.amr` 复制为 `BiliNext.amr` |
+| **交叉编译 native** | `powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1` | 依赖 `../env/pyzig/ziglang/zig.exe` 或 `$env:ZIG_EXE`，目标 `aarch64-linux-gnu.2.17`，带 `-DPENBILI_KMS_ONLY=1` |
+| **ELF 自检** | `python tools/inspect_elf.py libs/libjsapi_player2.so --target aarch64` | 校验 `ELF64` / `aarch64(183)` / `custom_init_jsapis` / 无 `GLIBC_2.28+` |
+| **真机部署** | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/deploy.ps1 [-Autotest]` | adb 默认找 `../env/adb/adb.exe`，`appid='8002026120800001'`，7 步含备份还原 `preferences.json` |
+| **日志抓取** | `adb shell "grep -a '\[bili\]' /userdata/applog/DictPen_*.log \| tail -n 200"` | **必须加 `-a`**，日志含二进制；只有 `console.warn` (`logWarn`) 落盘；native 日志在 `/tmp/pb2.log` |
+| **视频平面核查** | `adb shell "grep -a 'Esmart1-win0' -A9 /sys/kernel/debug/dri/0/summary"` | X6 Pro 检查 KMS 平面位置与尺寸 |
 
-⚠ 测 seek 必须确认视频**不在片尾**：`target = pos + 90s` 撞到片尾会让 p3/p4 全部失效
-（pos 停住、anchor 老化到 -12000ms、cc 冻结）。
-### 11.2 已修复 ②：简介「展开简介」点了没反应（3.6.4，真机验证通过）
+### 9.2 原生产物与多 SKU 目录（`native/build.ps1:128-139`）
 
-> **状态：已修复**。根因是 falcon 的 `lines` 是 text 的**创建期节点属性**，同一节点靠 `:class`
-> 去掉 `.desc-text-fold` 撤不掉 `lines:4`；且同 tag 的 `v-if/v-else` 在 Vue2 里是原地 patch，
-> 只加 `v-if` 等于没拆节点。修法是两个独立 `<text>` + **不同 `:key`** 强制重建。
-> 真机证据：`[desc] open=1 len=147`，折叠态 4 行带「…」，展开后 7 行全文 + 「收起简介 ▲」。
+`aarch64` 构建产出 4 个 `.so` 写入 `libs/`，并同步复制到以下 5 个硬件子目录以兼容不同字典笔 SKU 包加载规则：
+`arm64`、`arm64-y01`、`arm64-y01_1`、`arm64-y02`、`arm64-y02_1`（共 24 个 `.so` 打包进 AMR）。
+1. `libjsapi_player2.so`（主播放器：in-process GStreamer + KMS/Wayland + Cairo/FreeType 弹幕烧帧）
+2. `libjsapi_player.so`（旧回退，15 参兼容）
+3. `libjsapi_httpjson.so`（libcurl 原始 form POST + 二进制 GET）
+4. `libjsapi_livedm.so`（zlib 解压 + TCP 长连接直播弹幕）
 
+### 9.3 触摸坐标换算（无 `input tap`，用 `send_event`）
 
-**症状**：右列最上方简介块，点一下提示从「展开简介 ▼」变成「收起简介 ▲」（说明 `descOpen` 确实翻转了、
-模板确实重渲染了），但正文高度没变，仍然 4 行 —— 或者高度变了但 `scroller` 滚不到新增的部分。
+X6 Pro 物理面板 480×960 竖屏、`panelXOffset = 107` 时：逻辑坐标 `(SX, SY)` → 物理触摸坐标 `ABS_X = 107 + SY`、`ABS_Y = 960 - SX`（注意 `tools/tap.sh` 旧公式未含 107 偏移，仅适用于旧全屏/无偏移估算；真实点按需按 `panelXOffset` 换算）。
 
-**已排除**：状态没接上。`descOpen` 全库只有 4 处（1381 定义 / 3005 复位 / 5453 取反 / 753-754 使用），
-`onDescTap` 5452-5454 就是一句取反，**逻辑是对的**。类名切换也写对了：
-`:class="descOpen ? 'desc-text' : 'desc-text desc-text-fold'"`（753）。
+### 9.4 双仓发布规范
 
-**病灶候选**（按可能性排序，都指向同一层：falcon 的 `text` 节点在 class 变化时不重新测量）：
-
-| 候选 | 机制 | 如何判定 |
-|---|---|---|
-| A. `lines` 是 Weex 节点属性，只在**创建时**生效 | class 从 `desc-text-fold` 换成 `desc-text`，节点已存在 → `lines:4` 不被撤销 | 把折叠/展开做成**两个不同节点** + `v-if`（重建节点），立刻能验证 |
-| B. `scroller` 缓存内容高度 | 文本变高了，但滚动范围还是旧的 → 看到的是「展开无效」或「滚不到底」 | 展开后手动滚一下，看能不能滚出第 5 行 |
-| C. 外层 `.desc-box` 是 flex 子项且没给高度 | 父容器按旧内容高度约束子项 | 展开后看 `.desc-box` 的边框/底色是否变高 |
-
-**最快的验证手段**：在 `onDescTap` 里临时加 `logWarn('[desc] open=' + this.descOpen)`，
-再用 `tools/` 里的取屏工具抓一张 —— 如果提示文字变了而正文没变，就是 A/B（渲染层），
-如果提示文字都没变，才是逻辑层（那才是 5453 的问题）。
-
-**推荐的修法**（绕开方言不确定性，成本最低）：
-
-```html
-<!-- 折叠态与展开态用两个独立节点，靠 v-if 重建；不要只换 class -->
-<text v-if="descOpen" class="desc-text">{{ playDesc }}</text>
-<text v-else class="desc-text-fold">{{ playDesc }}</text>
-```
-
-> 注意：本仓 `test/run.js` 里有针对「没有简介不显示简介框」的接线测试（6377-6391），
-> 改这块要顺手补一条「展开态必须无 lines」的断言，否则下次回归没人拦。
-
-### 11.3 已修复 ③：评论没有点赞入口（3.6.2，真机验证通过）
-
-> **状态：已修复**。`reply.js` 加了 `setReplyLike()`（POST `/x/v2/reply/action`），
-> 播放页评论详情与图文详情两处模板都加了「👍 数量」按钮（图标复用 `assets/icons/like.png`，
-> 主楼 15px / 子楼 13px 的缩小版），乐观更新 + 失败回滚。
-> 真机证据（replyProbe）：`likes 180 → 181 → 180`，`liked 0 → 1 → 0`，tip 「已点赞 / 已取消赞」。
-
-
-**症状**：评论区每条只有 头像 / 昵称 / 时间 / 正文（`index.vue:757-771`），没有赞数、没有点赞按钮。
-
-**这是两次产品决策叠加的结果，不是漏写**：
-
-1. 3.5.32 按用户要求删掉了 `▲ 赞数` 前缀与「查看 N 回复」（`docs/ai-policy.md:19-20`；
-   `index.vue:764-766` 注释），位置让给时间。
-2. 同批把「行内展开子楼」也删了（子楼只在详情页出现），于是详情页成了唯一能点赞的地方 ——
-   而详情页也没做。
-
-**代码现状**：
-
-- 数据已经拿到了：`reply.js` `normalizeReply` 输出 `likes` 与 `liked`（`43-67`）。
-- 接口已经写好了：`reply.js:191-220 setReplyLike`（POST `/x/v2/reply/action`，
-  `action=1` 赞 / `action=0` 取消）。
-- **页面零调用**：`grep REPLY_ACTION_URL` 只命中 `reply.js:35` 与 `208`；
-  `grep 'rp.likes' / 'rp.liked'` 在 `index.vue` 零命中。
-
-**要补的话**（三步，全在 L3 + 一次 L2 复用）：
-
-1. 模板 769 之后加一行：`<text class="reply-like" @click.stop="onReplyLike(rp)">{{ rp.likes || '赞' }}</text>`。
-   `.stop` 必须加，否则会同时触发 `.reply-item` 的 `openReplyDetail`（760）。
-2. L3 加 `onReplyLike`：登录判 `hasLogin` → 取 `csrfToken()` → `setReplyLike(client,{oid,type,rpid,action})`，
-   成功后**替换 `replies` 里的那一条**（不要 `this.$set`，见 §10 #15）。
-3. L2 不用改 —— `setReplyLike` 已经处理了 `acceptCodes` 与错误描述。
-
-### 11.4 已知取舍（不是 bug，别「修」）
-
-| 现象 | 为什么这样 | 位置 |
-|---|---|---|
-| 开关字幕黑 0.4~0.6s | 改矩形必重建管线，`render-rectangle` 是单向棘轮 | `session.c:5542-5550` |
-| 起播慢 1.7~2.4s | 必须先 PAUSED 等分支就绪再 PLAYING，否则首帧被 max-lateness 成批丢弃（「从第 3 秒开始播」） | `README:190` 段 |
-| seek 要 800~900ms | 两层 250ms debounce + 505ms 重建 + preroll | §5.1 |
-| 每支视频字幕默认关 | 3.5.26 产品决策：`onPlayItem` 里硬置 `cc.on=false`，`loadCcSettings` 也不读 `on` | `index.vue:3040-3049` |
-| 没有字幕的稿子不画字幕键 | `ccHasTracks` 1675 先判 `dead` | 3.6.2 |
-| 评论一次只显示 4 条子回复 | 274×266 的栏里渲染 20 条会掉帧 | §7.3 |
-| 界面无 emoji / 无几何符号 | 产品规范 | `docs/ai-policy.md` |
-| 关于区免责声明不放状态行 | 法律声明不是状态提示 | `ai-policy.md:67-72` |
-
-### 11.5 历史事故（改代码时最容易踩回去的 6 个）
-
-| # | 事故 | 症状（用户视角） | 根因 | 现在的位置 |
-|---|---|---|---|---|
-| 1 | **TDZ 四症状同源**（3.5.6） | 进度条不动 / 字幕不出 / 互动不连播 / state 不跟随 | tick 在函数**开头**读了函数**末尾**才 `let` 声明的 `seekWaiting` → ReferenceError → 整个 tick 在 await 之后中断 | `index.vue:4483-4497` 注释 |
-| 2 | **缓冲时字幕飞走**（3.5.16） | 卡 12s，字幕提前 12s | 缓冲时 `state` 仍 `playing` 但 `positionMs` 不动，只按 state 判 frozen | `index.vue` `posStalled` |
-| 3 | **矩形 key 残留**（3.5.28） | 字幕键开着却没字幕，关一下再开才正常 | `_rectKey` 没清 → 新会话算出同值 → 短路 → 平面停在整列高盖住字幕 DOM | `onPlayItem` ~2934 |
-| 4 | **相对路径 POST**（2026-10-29） | 点赞/投币/收藏/发评论点了没反应 | `action.js`/`reply.js` 把相对路径给 libcurl → 无 scheme 立即失败 `stage='transport'` | §7.1 |
-| 5 | **头像恒空**（3.5.32） | 评论全是默认头像 | 取 `member.face`，真机字段是 `member.avatar` | `reply.js:43-67` |
-| 6 | **seek 后乱跳**（3.5.16 前） | 拖一次进度条跳好几个位置 | 用 `frames > frames0` 判落点，是彻底假阳性（正常播放每帧 +1）→ N 个 seek 挤进同一 debounce | `seekNoteDone` 1015-1048 |
-
-**还有 4 个 native 侧的**（改 C 代码才会碰到，但现象会在 JS 层暴露）：
-
-| 事故 | 症状 | 根因 |
-|---|---|---|
-| 第三次 seek 起不来 | 前两次正常，第三次黑屏 | `-copyts` 与 `-t` 组合（ffmpeg 4.4.1 按原始时间轴截断）→ 包全被过滤，**返回码 0、输出 0 包、stderr 全空**。修法 `-t` 用 `durationMs + 5s` |
-| seek 后音画差 1~2s | 音频领先 | 双 FIFO + 双 demuxer 各自 `segment.start` 不同；必须单 FIFO + 单 demuxer |
-| 直播永久 PREROLLING | 直播一直转圈 | PTS 绝对值 2.85e6 秒 + 流式 matroskademux；直播必须走 `live_rebuild_pipeline`，不碰 `do_seek` |
-| 直播闪白 | 花屏/白块 | `mppvideodec ignore-error` 出厂 true → 解出损坏帧。设 `ignore-error=false max-errors=16` |
+- **GitHub 主仓库**：`https://github.com/56dz/BiliNext.git`（认证 token 在 `../env/AccessToken/github.txt`，绝不打印或提交）
+- **GitCode 镜像仓库**：`https://gitcode.com/dz56dz/BiliNext.git`（认证 token 在 `../env/AccessToken/gitcode.txt`，绝不打印或提交）
+- 发布正式版时打轻量/附注 tag `v<ver>`，同步推送 `main` 与 tag 至双端，并在 GitHub 与 GitCode 的 Release 页面上传**同名资产 `BiliNext.amr`**（`updater.js:ASSET_NAME = 'BiliNext.amr'`，GitCode 需先 GET `upload_url` 再带返回的 `headers` PUT 上传）。
 
 ---
 
-## 12. 附：改代码前的检查表
+## 10. Falcon UI 方言坑清单（写代码前必核）
 
-### 12.1 「我要改 X」→ 去哪
+1. **必须有 `<style lang="less" scoped>` 且首行 `@import "base.less"`**：否则整份样式不进 bundle，页面全黑（`base.less:14`）。
+2. **`scoped` 实际全局合并**：必须带业务前缀（`nx-` / `tk-` / `sp-` / `ann-` / `upd-` / `p*`）。
+3. **只支持单类名选择器**：禁止 `.a .b`、`.a.b`、属性选择器。
+4. **单位铁律**：除 `1px` 细边框及明确白名单（KMS 物理对齐、QR 点阵、`0px`）外，`.tk-*`/`.sp-*` 等常规 UI 样式必须用 **`vw` / `vh`**（X6 基准 `1vw = 9.6px`、`1vh = 2.66px`），`test/run.js` 含专项扫描校验。
+5. **字体/布局**：`<text>` 内**绝不能含换行符**（否则整块不渲染）；`flex: 1` 无效，必须写 `flex-grow: 1; flex-shrink: 1; flex-basis: 0`；默认主轴 `column`，横向显式写 `flex-direction: row`。
+6. **无 `position:absolute` / `z-index`**：弹窗整页替换，侧栏覆层（互动/收藏夹/评论详情）用整栏互斥 `v-if` 替换。
+7. **跨标签 `v-else-if`/`v-else` 链不稳**：互斥分支尽量用完整独立 `v-if` 守卫（`index.vue:1104-1172`）。
+8. **`this.$set` 不触发重渲染**：修改数组/对象属性必须整体浅拷贝替换（如 `this.ticket = Object.assign({}, this.ticket, patch)`）。
+9. **文案与 class 别写进 `methods`**：模板无括号绑定只能放 `data()`/`computed`，否则渲染出 `function bound xxx`。
+10. **computed 早退会漏采依赖**：`subtitleText()` 等 computed 在任何条件 return 前必须先读取响应式字段（如 `const ccPos = this.cc.posMs;`），否则非响应式开关变化后 UI 永久卡死为空（§11.2）。
+11. **`lines` 是创建期属性**：折叠/展开切换必须用**两个独立 `<text>` 节点 + 不同 `:key`**，只改 `:class` 撤不掉 `lines: 4`（`index.vue:1250`）。
+12. **列表嵌套 & scroller**：`template v-for` 内嵌 `v-for` 只渲染第一组，必须扁平化成一维数组（如 `epSeasonRows` 3217）；`scroller` 网格末行须留余量防换行溢出。
+13. **图标禁用字体、UI 禁用 emoji**：全仓严禁 emoji / 几何符号，统一使用 `src/assets/icons/*.png` + `<image>`。
+14. **生命周期不可靠 & 寄存器清场**：`onHide`/`onUnload` 未必稳定回调，资源登记入 `_timers`/`_intervals` 并由 `BasePage.release()`（`base-page.js:51`）与 `teardown` 兜底；系统输入法期间置 `imBusy=true` 防 `onHide` 误杀。
 
-| 需求 | 动哪里 | 别忘 |
+---
+
+## 11. 已知修复记录、取舍与常见事故
+
+### 11.1 近期重要修复（v1.0.0 → v1.0.4）
+
+1. **v1.0.4 评论输入整机卡死（`dc2cd7c`, `session.c:6106-6135`）**：Wayland 模式下输入评论调 `setVideoRect(0,0,1,1)` 触发 `gstwaylandsink` 将非正方形视频缩放成 `res.h=0` → `wp_viewport_set_destination(1,0)` 导致 Weston 致命协议错误打死宿主进程。改为 Wayland 下保留 `>=32×32` 并移至 `(2000,2000)`。
+2. **v1.0.4 原生硬件型号探测与样式修复（`caaca7e`, `device_profile.js:527-535`）**：部分固件 `$falcon.env.deviceModel` 只报 `"HaaS UI"`，在 `ensureProfile()` 接入 `player.getHardwareInfo()` 并修正 bare `X7`/`Orange`/`YDPY01` 正则防误判为 X7 Pro 或回落 X6 Pro；`.sp-qr-box` 内边距改为 `0.625vw / 2.2556vh`。
+3. **v1.0.2–1.0.4 产品演进**：双源更新切换 GitCode 为主、新增 `dz56dz/BiliNext-Announcement` 在线公告与全部公告列表、新增 `dz56dz/BiliNext-Report` 表格式工单（自动附带近 30 分钟脱敏日志）、设置页重排「关于与更新」置顶并首行接入微信赞赏码、v1.0.3 移除加载态 120ms 跳点动画。
+
+### 11.2 历史结构性事故（改代码最易踩回的坑）
+
+| 事故 | 根因 | 当前防线 |
 |---|---|---|
-| 改文案 | 模板对应行（见 §2.1 表） | 文案必须在 data/computed，不能进 method |
-| 加按钮到播放页 | 左列 `.pleft-ctrl` 176 或 `.pleft-btns` 204 | 等分靠 `flex-grow:1 + flex-basis:0` |
-| 改字幕选轨 | `subtitle.js` 的 `subtitleFit` / `subtitleKeywordFit` | 同步改 `test/run.js` 的阈值断言 |
-| 改 seek 手感 | `onSeekChange` 的 `SEEK_DEBOUNCE_MS`（1286） | 别动原生 250ms，那是唯一的削峰 |
-| 改评论分页 | `REPLY_PAGE_SIZE` / `CHILD_PS`（`reply.js:32-33`） | 右列宽度限制，别调大 |
-| 加接口 | `bili/client.js` 里加方法 + `api-mock/fixtures/` 补样例 | 相对路径会被 `postForm` 自动补，GET 也要走 `request` |
-| 改布局 | `layout.js:76-167` | 左 213 / 中 473 / 右 274 是 960 宽的三分，改一个要重算另两个 |
-| 改 native | `native/csrc/session/session.c` | 必须 `npm run native` 且 `-DPENBILI_KMS_ONLY=1` |
+| **tick TDZ 四症状同源** | `tick` 开头读取函数末尾才 `let` 声明的 `seekWaiting` → 抛 ReferenceError | `let seekWaiting = false` 置于 `tick` 头部 `6404`，外层包 reject 兜底 |
+| **computed 漏采依赖** | `subtitleText` 在读 `this.cc.posMs` 前按 `_seekNoteAt` 早退 | 先读 `const ccPos = this.cc.posMs` 再判门 `2961-2962` |
+| **seek 首帧伪完成 / 位置毛刺** | `pb2_probe_reset()` 清零 frames 后被 `nearTarget` 提前放行；`teardown` 瞬间 positionMs 报 `0` | 强要求 `Number(st.frames) > 0 && seekNoteDone(...)`；`POS_GLITCH_MS=5000` 滤掉归零毛刺 |
+| **矩形 key 残留** | 新会话未清 `_rectKey` 导致字幕开关短路 | `onPlayItem`（4435）与 `teardown`（9797）必清 `_rectKey` |
+| **流末尾死循环** | 源退出但未发 EOS 时看门狗判定卡死 → 原地 seek → 循环黑闪 | `isStreamEnded`（6505）与 `isLiveEnded`（6538）必须在看门狗之前 |
+| **Wayland 1×1 卡死 / KMS 0×0 全屏** | kmssink 把 0×0 当全屏；waylandsink 把 1×1 算出 h=0 触发 Weston 协议死锁 | `session.c:6102-6135` 分端保护（KMS≥1×1，Wayland 移屏外保≥32×32） |
+| **native `-copyts` + `-t` 无输出** | ffmpeg 4.4.1 按原始时间戳截断导致第 3 次 seek 吐 0 包 | `-t` 传入 `durationMs + 5s`；单 FIFO + 单 demuxer |
 
-### 12.2 每次改完必须自查的 5 件事
+---
 
-1. 新增/修改的 `setInterval` / `setTimeout` 进 `_timers` / `_intervals` 登记簿了吗？
-2. 新增的异步分支有没有 `if (this.gen !== myGen) return`？
-3. 新增的 `applyVideoGeometry` 调用点，tag 是 `'cc'` 或 `'side-on/off'` 吗？（别的都会被闸 1 拦）
-4. 新增的界面文案是静态字符串吗？（会不会渲染成 `function bound`）
-5. 改了 `bands` / `videoBoxStyle` / `buildVideoRect` 三者中的任一个，另外两个对齐了吗？
+## 12. 改代码前检查表与文件清单
 
-### 12.3 调试命令
+### 12.1 每次改完自检 5 问
 
-```bash
-# 设备日志（必须 -a，日志含二进制）
-adb -s <serial> shell "grep -a '\[bili\]' /userdata/applog/DictPen_*.log | tail -200"
+1. 新增/修改的 `setInterval` / `setTimeout` 是否全部登记进 `_intervals` / `_timers`（或在 `teardown` 清理）？
+2. 所有异步回调回到 `index.vue` 是否第一时间校验 `this.gen !== myGen`？
+3. 是否遵守 Falcon 方言（`<text>` 无换行、无 `flex:1`、无 `position:absolute`/`z-index`、无 `px` 宽高字号、无 emoji）？
+4. 若修改了 `bands` / `overlayHoleLayout` / `buildVideoRect` / `openVideo` 之一，UI 洞与 native 矩形是否仍然逐像素同源？
+5. 若修改了版本、样式或服务层逻辑，`node test/run.js`（377 条单测）及 Windows AMR 打包 / `inspect_elf.py` 是否全通过？
 
-# 视频平面状态（验证上屏/几何）
-adb -s <serial> shell "grep -a 'Esmart1-win0' -A9 /sys/kernel/debug/dri/0/summary"
+### 12.2 核心文件清单（当前行数，v1.0.4）
 
-# 点击（没有 input tap，只有 send_event）
-#   ABS_X = round(screen_y * 480 / 266)   ABS_Y = 960 - screen_x
-adb -s <serial> shell "send_event touch press <ABS_X> <ABS_Y>"
-adb -s <serial> shell "send_event touch release <abs_x> <abs_y>"
-```
-
-**⚠ 静音**：当前会话用户在上课，**不要**用播放来验证任何东西（会出声）。
-用 `kmsProbe` / `logTail` / 日志 grep 替代。
-
-### 12.4 文件清单（改动频率排序）
-
-| 文件 | 行数 | 改动频率 | 说明 |
-|---|---|---|---|
-| `src/pages/index/index.vue` | 6990 | ★★★★★ | 几乎所有 UI/交互/调度都在这 |
-| `src/services/play_session.js` | ~1250 | ★★★★ | 会话生命周期与落点判定 |
-| `src/services/bili/subtitle.js` | ~350 | ★★★ | 选轨打分（纯函数，好测） |
-| `src/services/bili/client.js` | ~400 | ★★★ | HTTP 唯一出口 |
-| `src/services/play_chrome.js` | ~520 | ★★ | 几何纯函数 |
-| `src/services/bili/danmaku.js` | ~470 | ★★ | protobuf 解析 + 文本打包 |
-| `native/csrc/session/session.c` | ~6000 | ★★ | 管线与 seek 的真相 |
-| `native/csrc/video/dm_overlay.c` | ~1500 | ★ | 弹幕烧帧 |
-| `src/styles/base.less` | ~1900 | ★ | **全局合并**，改一处要全局看 |
-| `src/services/layout.js` | ~190 | ★ | 三列尺寸 |
+| 文件 | 行数 | 说明 |
+|---|---|---|
+| `src/pages/index/index.vue` | 10750 | 全部主 UI、状态机、轮询调度与探针 |
+| `src/pages/diag/diag.vue` | 804 | 独立播放自检与 native `/tmp/pb2.log` 查看页 |
+| `src/styles/base.less` | 4581 | 全局合并样式（按 `vw`/`vh` + 磨砂主题） |
+| `src/services/play_session.js` | 1296 | 播放会话生命周期、状态归一与 seek 判据 |
+| `src/services/play_chrome.js` | 686 | 分带几何、seekbar 与双指缩放纯函数 |
+| `src/services/device_profile.js` | 557 | X6P/X7P/X7/P5 预设、`getHardwareInfo` 探测与物理矩形换算 |
+| `src/services/layout.js` | 325 | 按设备视口计算全部物理像素布局样式 |
+| `src/services/player.js` | 599 | `player2`/`player` 双实现切换、硬件信息、系统播放器桥接 |
+| `src/services/updater.js` | 539 | GitCode 主 / GitHub 备版本检查、下载与 AMR 安装 |
+| `src/services/feedback.js` | 345 | 工单填表、30 分钟日志窗口裁剪脱敏与 GitCode Issue 推送 |
+| `src/services/announcement.js` | 308 | GitCode 在线公告（系统/普通分类）拉取与去重 |
+| `src/services/theme.js` | 230 | 6 套配色 + 3 档 OLED 磨砂预设 |
+| `src/services/video_settings.js` | 252 | 内置/系统内核开关、点播与直播画质阶梯 |
+| `src/services/bili/client.js` | 396 | B 站 HTTP 唯一出口（WBI 签名 + Cookie + 双栈重试） |
+| `src/services/bili/danmaku.js` | 723 | 点播弹幕 protobuf 解析、UI 泳道排版与 native 喂入 |
+| `src/services/bili/subtitle.js` | 375 | 字幕候选筛选、时长/关键词双打分与二分检索 |
+| `src/services/bili/space.js` | 507 | 作者主页、云端历史同步与动态 Feed |
+| `src/services/bili/message.js` | 344 | B 站私信会话、未读数与发送 |
+| `src/services/bili/interactive.js` | 487 | 互动视频剧情图、变量与选项状态机 |
+| `src/services/bili/reply.js` | 223 | 主楼/子楼评论拉取、发表与点赞 |
+| `src/services/bili/action.js` | 197 | 点赞/投币/收藏与收藏夹列表 |
+| `src/services/bili/live_danmaku.js` | 186 | 直播弹幕配置与 `libjsapi_livedm` 数据解析 |
+| `src/services/screen.js` | 889 | 坐标变换与屏幕保活 |
+| `native/csrc/session/session.c` | 6929 | GStreamer 管线、DRM/Wayland 后端切换与 seek 核心 |
+| `native/csrc/jsapi_player2.c` | 1259 | `player2` QuickJS 导出、`info()` 硬件读取、`btStatus()` 等 |
+| `native/csrc/video/dm_overlay.c` | 1783 | DRM 下 Cairo/FreeType NV12 弹幕帧烧录 |
+| `native/csrc/livedm.c` | 597 | `libjsapi_livedm.so` 直播弹幕长连接模块 |
+| `test/run.js` | 8050 | Node 单元测试总入口（377 条用例） |
 
 ---
 
 ## 13. 一句话总结
 
-**这个项目的全部复杂度，来自一条物理事实**：视频是 KMS overlay 平面，UI 盖不上去。
-由此派生出：画面独占中列、控件挤在左右两列、字幕要真实像素、弹幕只能烧进帧、
-改矩形要重建管线、键盘避让只能把画面缩到 1×1、沉浸态只能平移不能缩放。
-读懂这条，剩下的都是它的推论。
-
-其次是三条「时间轴」约束：
-
-1. **tick 1000ms 太慢** → 字幕必须靠 `_ccAnchor` 外推（上限 1200ms）。
-2. **seek 800~900ms 太慢** → 必须两层 debounce，且落点判定要 A/B 双支。
-3. **改矩形 0.4~0.6s 太慢** → 只能用状态压制视觉（`_seekNoteAt` 压字幕），不能用几何压制。
-
-最后一条工程纪律：**任何异步回来先比 `gen`，任何 native 读数先过 `num()`，
-任何几何下发先过 `applyVideoGeometry` 的三道闸。**
-
-
+**BiliNext 的工程本质是在受限的 QuickJS/Weex 运行时上同时驾驭 DRM/KMS 与 Wayland 两套视频渲染平面**：
+X6 Pro 走 `kmssink`（视频平面在 UI 之上，靠让出 UI 像素、帧内烧录弹幕、1×1 避让键盘）；X7/Wayland 固件走 `waylandsink`（UI 可叠加在视频上方支持 UI 弹幕、顶部控制条与缩放，避让键盘则只能移到屏外绝不可缩到 1×1）。
+在此之上叠加 **GitCode 主导的更新/公告/工单生态** 与 **多机型 `device_profile + layout` 运行时自适应**，以及三条工程底线：**任何异步先比 `gen`、任何 native 读数先过 `num()`、任何几何变化必经 `applyVideoGeometry` 与双端一致性核验。**

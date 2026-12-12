@@ -7601,6 +7601,49 @@ async function main() {
     assert.strictEqual(thread[0].fromMe, false);
     assert.strictEqual(thread[1].text, '第二条');
     assert.strictEqual(thread[1].fromMe, true);
+
+    // 向上翻页加载更早消息：end_seqno 透传 + hasMore/minSeqno + 去重前插保持时间正序（最新在底）
+    const seenParams = [];
+    const fakeCli = {
+      request: async (url, params) => {
+        seenParams.push(params);
+        return {
+          ok: true,
+          data: {
+            has_more: 1,
+            min_seqno: 10,
+            max_seqno: 12,
+            messages: [
+              { msg_key: 12, msg_seqno: 12, sender_uid: 99, msg_type: 1, content: '{"content":"新"}', timestamp: 1733673700 },
+              { msg_key: 11, msg_seqno: 11, sender_uid: 1001, msg_type: 1, content: '{"content":"中"}', timestamp: 1733673650 },
+              { msg_key: 10, msg_seqno: 10, sender_uid: 1001, msg_type: 1, content: '{"content":"旧"}', timestamp: 1733673600 }
+            ]
+          }
+        };
+      }
+    };
+    const p1 = await msg.fetchSessionMsgs(fakeCli, 1001, 1, 99, 20, { endSeqno: '13' });
+    assert.strictEqual(p1.ok, true);
+    assert.strictEqual(seenParams[0].end_seqno, '13');
+    assert.strictEqual(p1.hasMore, true);
+    assert.strictEqual(p1.minSeqno, '10');
+    assert.strictEqual(p1.items[0].text, '旧');
+    assert.strictEqual(p1.items[2].text, '新');
+
+    const olderBatch = [
+      { key: '8', seqno: '8', fromMe: false, text: '更早1', time: '12-01' },
+      { key: '10', seqno: '10', fromMe: false, text: '旧', time: '12-02' }
+    ];
+    const merged = msg.prependOlderMsgs(p1.items, olderBatch);
+    assert.strictEqual(merged.added, 1, '重复 seqno 必须去重');
+    assert.strictEqual(merged.items.length, 4);
+    assert.strictEqual(merged.items[0].text, '更早1');
+    assert.strictEqual(merged.items[3].text, '新');
+
+    const vue = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(vue.includes('ref="msgBubblesScroller"') && vue.includes('ref="msgBottomAnchor"'), '私信聊天区须带 scroller 与底部锚点 ref');
+    assert.ok(vue.includes('scrollMsgToBottom()') && vue.includes('loadOlderMsgs'), '私信进入须滚到底部且支持下滑加载更早消息');
+    assert.ok(vue.includes('@scrolltoupper="onMsgScrollTop"'), '私信聊天区须监听 scrolltoupper');
   });
 
   test('BiliNext layout: 多机型自适应列数与卡片拉伸不溢出', async () => {
@@ -8028,6 +8071,138 @@ async function main() {
       const pf = dp.buildProfile({ env: { width: 0, height: 0, model: m } });
       assert.strictEqual(pf.name, 'p5', 'expected p5 for ' + m);
     }
+  });
+
+  await test('video_cache: 路径构造/列表去重/按钮进度状态与 native 下载桥接', async () => {
+    const vc = await import('../src/services/video_cache.js');
+    assert.strictEqual(vc.cacheKey('BV1abc', 12345), 'BV1abc_12345');
+    assert.strictEqual(vc.buildCachePath('BV1abc', 12345, true), '/userdisk/BiliNextCache/BV1abc_12345.mkv');
+    assert.strictEqual(vc.buildCachePath('BV1abc', 12345, false), '/userdisk/BiliNextCache/BV1abc_12345.mp4');
+    assert.strictEqual(vc.formatCacheSize(15 * 1024 * 1024), '15.0MB');
+    assert.strictEqual(vc.formatCacheSize(512 * 1024), '512KB');
+
+    assert.deepStrictEqual(vc.downloadButtonState(null, null), {
+      status: 'idle',
+      progress: 0,
+      text: '点击下载'
+    });
+    assert.deepStrictEqual(vc.downloadButtonState(null, { state: 'downloading', progress: 42 }), {
+      status: 'downloading',
+      progress: 42,
+      text: '下载中 42%'
+    });
+    assert.deepStrictEqual(vc.downloadButtonState({ localPath: '/userdisk/BiliNextCache/BV1abc_1.mkv' }, null), {
+      status: 'cached',
+      progress: 100,
+      text: '已缓存'
+    });
+    assert.deepStrictEqual(vc.downloadButtonState(null, { state: 'error' }), {
+      status: 'error',
+      progress: 0,
+      text: '下载失败 · 重试'
+    });
+
+    let list = vc.upsertCacheEntry([], {
+      bvid: 'BV1abc',
+      cid: 100,
+      title: '测试缓存视频',
+      up: '测试UP',
+      durationMs: 65000,
+      size: 2048000,
+      localPath: '/userdisk/BiliNextCache/BV1abc_100.mkv',
+      cachedAt: 1000
+    });
+    assert.strictEqual(list.length, 1);
+    assert.strictEqual(vc.findCacheEntry(list, 'BV1abc', 100).title, '测试缓存视频');
+    list = vc.removeCacheEntry(list, 'BV1abc_100');
+    assert.strictEqual(list.length, 0);
+
+    // Mock native httpjson download & file ops
+    let deletedPath = '';
+    vc.resetCacheNativeForTest({
+      startDownload(vurl, aurl, hdr, path) {
+        assert.ok(vurl.indexOf('https://') === 0);
+        assert.ok(hdr.indexOf('Referer:') >= 0);
+        assert.strictEqual(path, '/userdisk/BiliNextCache/BV1xyz_9.mkv');
+        return 7;
+      },
+      downloadProgress(id) {
+        assert.strictEqual(id, 7);
+        return JSON.stringify({ id: 7, state: 'downloading', progress: 63, downloaded: 6300, total: 10000, size: 0, error: null });
+      },
+      fileInfo(p) {
+        return { exists: p.indexOf('keep') >= 0, size: 123456 };
+      },
+      deleteFile(p) {
+        deletedPath = p;
+        return { ok: true };
+      }
+    });
+    const st = await vc.startVideoDownload({
+      videoUrl: 'https://cdn.example/v.m4s',
+      audioUrl: 'https://cdn.example/a.m4s',
+      bvid: 'BV1xyz',
+      cid: 9
+    });
+    assert.strictEqual(st.ok, true);
+    assert.strictEqual(st.id, 7);
+    const prog = await vc.pollDownloadProgress(7);
+    assert.strictEqual(prog.progress, 63);
+    assert.strictEqual(prog.state, 'downloading');
+    const delOk = await vc.deleteCachedFile('/userdisk/BiliNextCache/BV1xyz_9.mkv');
+    assert.strictEqual(delOk, true);
+    assert.strictEqual(deletedPath, '/userdisk/BiliNextCache/BV1xyz_9.mkv');
+    vc.resetCacheNativeForTest(null);
+  });
+
+  await test('play_session: 本地缓存视频 openVideo 跳过网络取流直开 localPath', async () => {
+    const ps = await import('../src/services/play_session.js');
+    let openedInput = '';
+    const ctx = {
+      client: {
+        fetchView() { throw new Error('不应请求网络 view'); },
+        fetchPlayurl() { throw new Error('不应请求网络 playurl'); }
+      },
+      player: {
+        async openSession(args) {
+          openedInput = args.input;
+          return { ok: true, outWidth: 427, outHeight: 240, fps: 30, audioRate: 44100 };
+        }
+      },
+      mediaUa: 'UA',
+      mediaReferer: 'https://www.bilibili.com/',
+      videoSettings: {}
+    };
+    const r = await ps.openVideo(ctx, {
+      bvid: 'BV1localtest',
+      cid: 42,
+      title: '离线缓存视频',
+      up: '作者A',
+      durationMs: 90000,
+      width: 1280,
+      height: 720,
+      localPath: '/userdisk/BiliNextCache/BV1localtest_42.mkv'
+    });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(openedInput, '/userdisk/BiliNextCache/BV1localtest_42.mkv');
+    assert.strictEqual(r.session.localCache, true);
+    assert.strictEqual(r.session.localPath, '/userdisk/BiliNextCache/BV1localtest_42.mkv');
+  });
+
+  test('视频缓存 UI 接线: 系统播放旁缓存视频按钮 + 作者下方进度条 + 我的页视频缓存入口', () => {
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const lessSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'styles', 'base.less'), 'utf8');
+    const sysIdx = vueSrc.indexOf('onOpenInSystemPlayer');
+    const headDlIdx = vueSrc.indexOf('{{ dlHeadBtnText }}');
+    const upIdx = vueSrc.indexOf('class="pup-row"');
+    const dlIdx = vueSrc.indexOf('v-if="!isLivePlay && dlProgressVisible" class="pdl-btn"');
+    const noteIdx = vueSrc.indexOf('class="pnote"');
+    assert.ok(sysIdx > 0 && headDlIdx > sysIdx && upIdx > headDlIdx, '缓存视频按钮必须位于系统播放旁边');
+    assert.ok(dlIdx > upIdx && noteIdx > dlIdx, '进度条必须位于作者头像名称下方且点击后才显示');
+    assert.ok(vueSrc.indexOf('class="pdl-fill"') > dlIdx, '进度条必须包含灰色进度块 .pdl-fill');
+    assert.ok(vueSrc.indexOf("setMySpaceOrder('cache')") > 0, '我的页必须包含视频缓存入口');
+    assert.ok(vueSrc.indexOf('onToggleGuestCache') > 0, '未登录态我的页也必须可查看视频缓存');
+    assert.ok(lessSrc.indexOf('.pdl-btn {') > 0 && lessSrc.indexOf('.pdl-fill {') > 0, 'base.less 必须定义进度条样式');
   });
 
 }

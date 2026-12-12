@@ -288,6 +288,9 @@
           <div v-if="!isLivePlay" class="psys-btn" :style="themeStyles.playPill" @click="onOpenInSystemPlayer">
             <text class="psys-btn-t" :style="themeStyles.playText" @click="onOpenInSystemPlayer">系统播放</text>
           </div>
+          <div v-if="!isLivePlay" class="psys-btn" :style="dlBtnBoxStyle" @click="onTapDownload">
+            <text class="psys-btn-t" :style="dlBtnTextStyle" @click="onTapDownload">{{ dlHeadBtnText }}</text>
+          </div>
         </div>
         <text class="ptitle" :style="themeStyles.playText">{{ infoTitle }}</text>
         <!-- 【3.5.32】作者行：头像 + 昵称 + 发布时间（用户 m02401-3 / m02342-3）。
@@ -297,6 +300,14 @@
         <div class="pup-row" @click="openSpaceFromPlay">
           <image v-if="infoFace" class="pup-face" :src="infoFace" :width="26" :height="26" @click="openSpaceFromPlay"></image>
           <text class="pup" :style="themeStyles.playUpText" @click="openSpaceFromPlay">{{ infoUpLine }}</text>
+        </div>
+        <div v-if="!isLivePlay && dlProgressVisible" class="pdl-btn" :style="dlBtnBoxStyle" @click="onTapDownload">
+          <div class="pdl-track" :style="dlTrackStyle" @click="onTapDownload">
+            <div class="pdl-fill" :style="dlFillStyle" @click="onTapDownload"></div>
+          </div>
+          <div class="pdl-label" :style="dlLabelStyle" @click="onTapDownload">
+            <text class="pdl-t" :style="dlBtnTextStyle" @click="onTapDownload">{{ dlBtnText }}</text>
+          </div>
         </div>
         <!-- 【3.5.32】简介搬到右列评论区上方（用户 m02342-2），左列不再渲染。
              这里只剩「返回 / 标题 / 作者+时间 / 提示」，infoH 因此从 158 降到 128
@@ -609,7 +620,18 @@
             </div>
             <text class="nx-msg-action" :style="themeStyles.accentText" @click="loadMsgSessions()">{{ msgLoading ? '刷新中…' : '刷新' }}</text>
           </div>
-          <scroller class="nx-msg-bubbles">
+          <scroller
+            ref="msgBubblesScroller"
+            class="nx-msg-bubbles"
+            @scroll="onMsgScroll"
+            @scrolltoupper="onMsgScrollTop"
+          >
+            <div v-if="msgItems.length && (msgHasMore || msgLoadingMore)" class="nx-msg-more" @click="loadOlderMsgs">
+              <text class="nx-msg-more-t" :style="themeStyles.textMuted" @click="loadOlderMsgs">{{ msgLoadingMore ? '加载更早消息…' : '下滑或点击加载更早消息' }}</text>
+            </div>
+            <div v-else-if="msgItems.length && !msgHasMore" class="nx-msg-more">
+              <text class="nx-msg-more-t" :style="themeStyles.textMuted">已显示全部消息</text>
+            </div>
             <div
               v-for="it in msgItems"
               :key="it.key"
@@ -623,6 +645,7 @@
             <div v-if="!msgItems.length" class="empty">
               <text class="empty-text" :style="themeStyles.textDim">{{ msgStatus || '暂无聊天记录' }}</text>
             </div>
+            <div ref="msgBottomAnchor" class="nx-msg-bottom"></div>
           </scroller>
           <div class="nx-msg-input-bar">
             <div class="nx-msg-input" :style="themeStyles.pill" @click="onComposeMsg">
@@ -655,7 +678,40 @@
             </div>
           </div>
           <div class="nx-mine-right">
-            <div class="nx-set-card" :style="themeStyles.card">
+            <div class="nx-mine-bento-row">
+              <div class="nx-mine-bento" :style="guestCacheOpen ? themeStyles.accentBox : themeStyles.card" @click="onToggleGuestCache">
+                <text class="nx-mine-bento-t" :style="guestCacheOpen ? themeStyles.accentText : themeStyles.text">视频缓存</text>
+                <text class="nx-mine-bento-d" :style="themeStyles.textDim">{{ videoCache.length ? '已缓存 ' + videoCache.length + ' 个 →' : '查看缓存视频 →' }}</text>
+              </div>
+            </div>
+            <div v-if="guestCacheOpen" class="nx-mine-recent" :style="themeStyles.card">
+              <div class="nx-mine-rec-head">
+                <text class="nx-set-title" :style="themeStyles.text">视频缓存（{{ videoCache.length }}）</text>
+                <div class="nx-mine-rec-actions">
+                  <div v-if="videoCache.length" class="nx-rec-btn" :style="cacheManage ? themeStyles.accentBox : themeStyles.pill" @click="onToggleCacheManage">
+                    <text class="nx-rec-btn-t" :style="cacheManage ? themeStyles.accentText : themeStyles.text" @click="onToggleCacheManage">{{ cacheManage ? '完成' : '管理' }}</text>
+                  </div>
+                  <div class="nx-rec-btn" :style="themeStyles.pill" @click="refreshVideoCacheList">
+                    <text class="nx-rec-btn-t" :style="themeStyles.accentText" @click="refreshVideoCacheList">刷新</text>
+                  </div>
+                </div>
+              </div>
+              <scroller class="nx-scroll">
+                <div v-if="videoCache.length" class="nx-grid4">
+                  <div v-for="(it, idx) in videoCache" :key="'gc-' + it.key + '-' + idx" class="nx-card4" :style="mineCardStyle" @click="onTapCachedItem(it)">
+                    <image class="nx-thumb4" :src="it.cover" :width="L.numNext.mineCard" :height="L.numNext.mineThumbH" :style="L.mineThumbNext"></image>
+                    <div class="nx-card4-body" :style="L.mineCardNext">
+                      <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
+                      <text class="nx-card4-meta" :style="themeStyles.textDim">{{ mySpaceItemMeta(it) }}</text>
+                    </div>
+                  </div>
+                </div>
+                <div v-if="!videoCache.length" class="empty">
+                  <text class="empty-text" :style="themeStyles.textDim">暂无缓存视频，可在播放页点击下载</text>
+                </div>
+              </scroller>
+            </div>
+            <div v-if="!guestCacheOpen" class="nx-set-card" :style="themeStyles.card">
               <text class="nx-set-title" :style="themeStyles.text">登录后可用功能</text>
               <text class="nx-set-sub" :style="themeStyles.textDim">· 云端观看历史同步与续播 · 个人主页投稿与收藏夹 · B 站私信消息收发 · 高画质 1080P60 视频流</text>
             </div>
@@ -717,16 +773,27 @@
                 <text class="nx-mine-bento-t" :style="mySpace.order === 'stow' ? themeStyles.accentText : themeStyles.text">最多收藏</text>
                 <text class="nx-mine-bento-d" :style="themeStyles.textDim">高收藏投稿 →</text>
               </div>
+              <div class="nx-mine-bento" :style="mySpace.order === 'cache' ? themeStyles.accentBox : themeStyles.card" @click="setMySpaceOrder('cache')">
+                <text class="nx-mine-bento-t" :style="mySpace.order === 'cache' ? themeStyles.accentText : themeStyles.text">视频缓存</text>
+                <text class="nx-mine-bento-d" :style="themeStyles.textDim">{{ videoCache.length ? '已缓存 ' + videoCache.length + ' 个 →' : '离线观看 →' }}</text>
+              </div>
             </div>
 
             <div class="nx-mine-recent" :style="themeStyles.card">
               <div class="nx-mine-rec-head">
-                <text class="nx-set-title" :style="themeStyles.text">{{ mySpace.order === 'history' ? '云端观看历史' : (mySpace.order === 'dynamic' ? '关注动态' : (mySpace.order === 'stow' ? '最多收藏' : '个人投稿')) }}</text>
-                <text class="nx-msg-action" :style="themeStyles.accentText" @click="refreshMySpace">{{ mySpace.loading ? '加载中…' : '刷新' }}</text>
+                <text class="nx-set-title" :style="themeStyles.text">{{ mineRecTitle }}</text>
+                <div class="nx-mine-rec-actions">
+                  <div v-if="mySpace.order === 'cache' && mySpace.items.length" class="nx-rec-btn" :style="cacheManage ? themeStyles.accentBox : themeStyles.pill" @click="onToggleCacheManage">
+                    <text class="nx-rec-btn-t" :style="cacheManage ? themeStyles.accentText : themeStyles.text" @click="onToggleCacheManage">{{ cacheManage ? '完成' : '管理' }}</text>
+                  </div>
+                  <div class="nx-rec-btn" :style="themeStyles.pill" @click="refreshMySpace">
+                    <text class="nx-rec-btn-t" :style="themeStyles.accentText" @click="refreshMySpace">{{ mySpace.loading ? '加载中…' : '刷新' }}</text>
+                  </div>
+                </div>
               </div>
               <scroller ref="mySpaceScroller" class="nx-scroll" loadmoreoffset="60" @scroll="onMySpaceScroll" @loadmore="onMySpaceLoadMore" @scrolltolower="onMySpaceLoadMore">
                 <div v-if="mySpace.items.length" class="nx-grid4">
-                  <div v-for="(it, idx) in mySpace.items" :key="'my-' + idx" class="nx-card4" :style="mineCardStyle" @click="onPlayItem(it)">
+                  <div v-for="(it, idx) in mySpace.items" :key="'my-' + idx" class="nx-card4" :style="mineCardStyle" @click="mySpace.order === 'cache' ? onTapCachedItem(it) : onPlayItem(it)">
                     <image class="nx-thumb4" :src="it.cover" :width="L.numNext.mineCard" :height="L.numNext.mineThumbH" :style="L.mineThumbNext"></image>
                     <div class="nx-card4-body" :style="L.mineCardNext">
                       <text class="nx-card4-title" :style="themeStyles.text">{{ it.title }}</text>
@@ -1627,6 +1694,20 @@ import {
   normalizeAnnouncementState,
   dismissAnnouncement
 } from '../../services/announcement.js';
+import {
+  cacheKey,
+  formatCacheSize,
+  upsertCacheEntry,
+  removeCacheEntry,
+  findCacheEntry,
+  downloadButtonState,
+  loadVideoCache,
+  saveVideoCache,
+  pruneMissingCache,
+  startVideoDownload,
+  pollDownloadProgress,
+  deleteCachedFile
+} from '../../services/video_cache.js';
 // 主页网格列数 + 尾部裁剪（用户要求 m11950-3：加载更多后条目数必须能被列数整除）
 import {
   GRID_COLS,
@@ -1827,7 +1908,7 @@ import {
 } from '../../services/theme.js';
 import {
   fetchUnreadCount, fetchSessions, fetchSessionMsgs,
-  sendTextMsg, markSessionRead
+  prependOlderMsgs, sendTextMsg, markSessionRead
 } from '../../services/bili/message.js';
 
 const TABS = [
@@ -2349,6 +2430,9 @@ export default {
       msgSessions: [],
       activeMsgKey: '',
       msgItems: [],
+      msgHasMore: false,
+      msgMinSeqno: '',
+      msgLoadingMore: false,
       msgLoading: false,
       msgSending: false,
       msgStatus: '',
@@ -2358,7 +2442,12 @@ export default {
       homeVisibleLimit: 0,
       hotVisibleLimit: 0,
       spaceAllCount: 0,
-      mySpaceAllCount: 0
+      mySpaceAllCount: 0,
+      /* 视频离线缓存 */
+      videoCache: [],
+      dlJob: null,
+      cacheManage: false,
+      guestCacheOpen: false
     };
   },
   computed: {
@@ -2929,12 +3018,90 @@ export default {
       if (this.mySpace.loading) {
         if (this.mySpace.order === 'history') return '正在加载观看历史…';
         if (this.mySpace.order === 'dynamic') return '正在加载动态…';
+        if (this.mySpace.order === 'cache') return '正在读取视频缓存…';
         return '正在加载投稿…';
       }
       if (this.mySpace.status) return this.mySpace.status;
       if (this.mySpace.order === 'history') return '暂无云端观看历史';
       if (this.mySpace.order === 'dynamic') return '暂无动态';
+      if (this.mySpace.order === 'cache') return '暂无缓存视频，可在播放页点击下载';
       return '暂无视频投稿';
+    },
+    mineRecTitle() {
+      if (this.mySpace.order === 'history') return '云端观看历史';
+      if (this.mySpace.order === 'dynamic') return '关注动态';
+      if (this.mySpace.order === 'stow') return '最多收藏';
+      if (this.mySpace.order === 'cache') return '视频缓存（' + this.videoCache.length + '）';
+      return '个人投稿';
+    },
+    currentPlayCacheEntry() {
+      const s = this.play && this.play.session;
+      if (!s || this.isLivePlay) return null;
+      if (s.localCache && s.localPath) {
+        return { localPath: s.localPath, bvid: s.bvid, cid: s.cid };
+      }
+      return findCacheEntry(this.videoCache, s.bvid, s.cid);
+    },
+    currentPlayDlJob() {
+      const s = this.play && this.play.session;
+      const j = this.dlJob;
+      if (!s || !j || this.isLivePlay) return null;
+      const k = cacheKey(s.bvid, s.cid);
+      return k && j.key === k ? j : null;
+    },
+    dlState() {
+      return downloadButtonState(this.currentPlayCacheEntry, this.currentPlayDlJob);
+    },
+    dlBtnText() {
+      return this.dlState.text;
+    },
+    dlHeadBtnText() {
+      if (this.dlState.status === 'cached') return '已缓存';
+      return '缓存视频';
+    },
+    dlProgressVisible() {
+      return this.dlState.status === 'downloading' || this.dlState.status === 'error';
+    },
+    dlBtnBoxStyle() {
+      if (this.dlState.status === 'cached') return this.themeStyles.accentBox;
+      return this.themeStyles.playPill;
+    },
+    dlBtnTextStyle() {
+      if (this.dlState.status === 'cached') return this.themeStyles.accentText;
+      return this.themeStyles.playText;
+    },
+    dlTrackStyle() {
+      const h = (this.L && this.L.num && this.L.num.height) ? this.L.num.height : 266;
+      const innerH = Math.max(18, Math.round((22 * h) / 266));
+      return { height: innerH + 'px' };
+    },
+    dlLabelStyle() {
+      const h = (this.L && this.L.num && this.L.num.height) ? this.L.num.height : 266;
+      const innerH = Math.max(18, Math.round((22 * h) / 266));
+      return { height: innerH + 'px', marginTop: '-' + innerH + 'px' };
+    },
+    dlFillStyle() {
+      const st = this.dlState;
+      const leftW = (this.L && this.L.num && this.L.num.playLeft) ? this.L.num.playLeft : 213;
+      const h = (this.L && this.L.num && this.L.num.height) ? this.L.num.height : 266;
+      const innerW = Math.max(80, leftW - 22);
+      const innerH = Math.max(18, Math.round((22 * h) / 266));
+      if (st.status === 'downloading') {
+        const pct = Math.max(4, Math.min(100, Number(st.progress) || 0));
+        return {
+          width: Math.round((innerW * pct) / 100) + 'px',
+          height: innerH + 'px',
+          backgroundColor: 'rgba(168, 176, 188, 0.45)'
+        };
+      }
+      if (st.status === 'cached') {
+        return {
+          width: innerW + 'px',
+          height: innerH + 'px',
+          backgroundColor: 'rgba(168, 176, 188, 0.22)'
+        };
+      }
+      return { width: '0px', height: innerH + 'px' };
     },
     mineCardStyle() {
       return this.s2(this.L.mineCardNext, this.themeStyles.pill);
@@ -3429,6 +3596,10 @@ export default {
       this.history = h.items;
       this.searchHistory = await loadSearchHistory();
       this.videoSettings = await loadVideoSettings();
+      this.videoCache = await loadVideoCache();
+      pruneMissingCache(this.videoCache).then((kept) => {
+        if (Array.isArray(kept)) this.videoCache = kept;
+      }).catch(() => {});
       let sess = await loadSession();
       this.session = sess;
       if (sess.buvid3) {
@@ -3671,6 +3842,7 @@ export default {
       if (this.tab === 'rcmd') this.restoreScrollFor('rcmd', 'homeScroller');
       else if (this.tab === 'hot') this.restoreScrollFor('hot', 'hotScroller');
       else if (this.tab === 'mine') this.restoreScrollFor('mine', 'mySpaceScroller');
+      else if (this.tab === 'msg') this.scrollMsgToBottom();
     },
     // 终止二维码轮询并回到 info 态（tab 切换/取消/返回共用）
     stopQr() {
@@ -4052,6 +4224,129 @@ export default {
       await saveThemePref({ themeId: this.themeId, frostId: this.frostId, colorMode: this.colorMode });
     },
     /* ---------- 私信 ---------- */
+    clearMsgScrollTimers() {
+      if (Array.isArray(this._msgScrollTimers)) {
+        for (let i = 0; i < this._msgScrollTimers.length; i++) {
+          clearTimeout(this._msgScrollTimers[i]);
+          if (this._timers) this._timers.delete(this._msgScrollTimers[i]);
+        }
+      }
+      this._msgScrollTimers = [];
+    },
+    getFalconDom() {
+      if (this.$dom) return this.$dom;
+      if (this.$vue && typeof this.$vue.getModule === 'function') {
+        try {
+          const m = this.$vue.getModule('$dom');
+          if (m) return m;
+        } catch (_) {}
+      }
+      if (typeof globalThis !== 'undefined' && globalThis.$dom) return globalThis.$dom;
+      return null;
+    },
+    scrollMsgToBottom() {
+      this.clearMsgScrollTimers();
+      if (this.tab !== 'msg' || this.mode !== 'browse') return;
+      const items = this.msgItems || [];
+      if (!items.length) return;
+      const expectedKey = this.activeMsgKey;
+      this._msgSuppressTopUntil = Date.now() + 600;
+      this._msgLastScrollY = -1;
+      const apply = () => {
+        if (this.tab !== 'msg' || this.mode !== 'browse' || this.activeMsgKey !== expectedKey) return;
+        const scroller = this.$refs && this.$refs.msgBubblesScroller;
+        const anchor = this.$refs && this.$refs.msgBottomAnchor;
+        const domMod = this.getFalconDom();
+        if (domMod && typeof domMod.scrollToElement === 'function' && anchor) {
+          try {
+            domMod.scrollToElement(anchor, { offset: 0, animated: false });
+            return;
+          } catch (_) {}
+        }
+        if (scroller && typeof scroller.scrollTop === 'function') {
+          try {
+            scroller.scrollTop(999999);
+          } catch (_) {}
+        }
+      };
+      this.$nextTick(() => {
+        apply();
+        const delays = [60, 180];
+        for (let i = 0; i < delays.length; i++) {
+          const t = setTimeout(() => {
+            if (this._timers) this._timers.delete(t);
+            apply();
+          }, delays[i]);
+          if (this._timers) this._timers.add(t);
+          this._msgScrollTimers.push(t);
+        }
+      });
+    },
+    onMsgScroll(e) {
+      const y = this.readScrollY(e);
+      const prev = typeof this._msgLastScrollY === 'number' ? this._msgLastScrollY : -1;
+      this._msgLastScrollY = y;
+      if (Date.now() < (this._msgSuppressTopUntil || 0)) return;
+      if (this.msgHasMore && !this.msgLoadingMore && prev > 20 && y <= 10) {
+        this.loadOlderMsgs();
+      }
+    },
+    onMsgScrollTop() {
+      if (Date.now() < (this._msgSuppressTopUntil || 0)) return;
+      if (this.msgHasMore && !this.msgLoadingMore) {
+        this.loadOlderMsgs();
+      }
+    },
+    async loadOlderMsgs() {
+      const sess = this.activeMsgSession;
+      if (!sess || this.msgLoadingMore || !this.msgHasMore || !this.msgMinSeqno) return;
+      const myMid = this.profile ? this.profile.mid : 0;
+      const expectedKey = sess.id;
+      this.msgLoadingMore = true;
+      const r = await fetchSessionMsgs(
+        this.client,
+        sess.talkerId,
+        sess.sessionType,
+        myMid,
+        20,
+        { endSeqno: this.msgMinSeqno }
+      );
+      if (this.activeMsgKey !== expectedKey) {
+        this.msgLoadingMore = false;
+        return;
+      }
+      this.msgLoadingMore = false;
+      if (!r || !r.ok) {
+        this.msgStatus = (r && r.message) || '加载更早消息失败';
+        return;
+      }
+      const merged = prependOlderMsgs(this.msgItems, r.items || []);
+      this.msgItems = merged.items;
+      this.msgHasMore = Boolean(r.hasMore && merged.added > 0);
+      if (r.minSeqno) this.msgMinSeqno = r.minSeqno;
+      this._msgSuppressTopUntil = Date.now() + 500;
+      if (merged.added > 0) {
+        const keepY = Math.max(40, merged.added * 46);
+        const applyKeep = () => {
+          if (this.tab !== 'msg' || this.activeMsgKey !== expectedKey) return;
+          const scroller = this.$refs && this.$refs.msgBubblesScroller;
+          if (scroller && typeof scroller.scrollTop === 'function') {
+            try {
+              scroller.scrollTop(keepY);
+            } catch (_) {}
+          }
+        };
+        this.$nextTick(() => {
+          applyKeep();
+          const t = setTimeout(() => {
+            if (this._timers) this._timers.delete(t);
+            applyKeep();
+          }, 60);
+          if (this._timers) this._timers.add(t);
+          this._msgScrollTimers.push(t);
+        });
+      }
+    },
     async refreshMsgUnread() {
       if (!this.profile) return;
       const r = await fetchUnreadCount(this.client);
@@ -4064,6 +4359,8 @@ export default {
       }
       if (!this.msgSessions.length) {
         await this.loadMsgSessions(myGen);
+      } else if (this.msgItems && this.msgItems.length) {
+        this.scrollMsgToBottom();
       }
     },
     async loadMsgSessions(myGen) {
@@ -4092,11 +4389,15 @@ export default {
     },
     async selectMsgSession(sess) {
       if (!sess) return;
+      this.clearMsgScrollTimers();
       if (this.activeMsgKey !== sess.id) this.msgDraft = '';
       this.activeMsgKey = sess.id;
+      this.msgHasMore = false;
+      this.msgMinSeqno = '';
+      this.msgLoadingMore = false;
       const myMid = this.profile ? this.profile.mid : 0;
       this.msgStatus = '加载消息…';
-      const r = await fetchSessionMsgs(this.client, sess.talkerId, sess.sessionType, myMid, 30);
+      const r = await fetchSessionMsgs(this.client, sess.talkerId, sess.sessionType, myMid, 20);
       if (this.activeMsgKey !== sess.id) return;
       if (!r || !r.ok) {
         this.msgStatus = (r && r.message) || '加载消息失败';
@@ -4104,7 +4405,10 @@ export default {
         return;
       }
       this.msgItems = r.items || [];
+      this.msgHasMore = Boolean(r.hasMore);
+      this.msgMinSeqno = r.minSeqno || '';
       this.msgStatus = '';
+      this.scrollMsgToBottom();
       if (sess.unread > 0 && this.session && this.session.login && this.session.login.bili_jct) {
         const ack = sess.maxSeqno || r.maxSeqno;
         markSessionRead(this.client, sess.talkerId, sess.sessionType, ack, this.session.login.bili_jct);
@@ -4190,6 +4494,7 @@ export default {
         sess.preview = text;
         sess.time = '刚刚';
         this.msgStatus = '';
+        this.scrollMsgToBottom();
       } finally {
         this.msgSending = false;
       }
@@ -8821,6 +9126,14 @@ export default {
         else parts.push('动态');
         return parts.join(' · ');
       }
+      if (it.source === 'video-cache') {
+        const parts = [];
+        if (this.cacheManage) parts.push('点击删除');
+        if (it.up) parts.push(it.up);
+        if (it.size > 0) parts.push(formatCacheSize(it.size));
+        if (it.durationSec > 0) parts.push(formatDuration(it.durationSec));
+        return parts.join(' · ');
+      }
       return this.vmeta(it);
     },
     async ensureMySpaceLoaded(myGen) {
@@ -9007,6 +9320,18 @@ export default {
       if (this.mySpace.order === order) return;
       const myGen = ++this.gen;
       this.mySpace.order = order;
+      this.cacheManage = false;
+      if (order === 'cache') {
+        this.clearSpaceChunkTimers();
+        this._mySpaceAllItems = this.videoCache.slice();
+        this.mySpaceAllCount = this.videoCache.length;
+        this.mySpace.items = this.videoCache.slice();
+        this.mySpace.loading = false;
+        this.mySpace.noMore = true;
+        this.mySpace.status = '';
+        this.refreshVideoCacheList();
+        return;
+      }
       const cached = this._mySpaceCache && this._mySpaceCache[order];
       if (cached && Array.isArray(cached.items) && cached.items.length) {
         this.mySpace.loading = false;
@@ -9029,10 +9354,14 @@ export default {
       this.loadMySpaceList(this.profile.mid, order, myGen, false);
     },
     refreshMySpace() {
+      const order = this.mySpace.order || 'pubdate';
+      if (order === 'cache') {
+        this.refreshVideoCacheList();
+        return;
+      }
       const mid = this.profile && Math.floor(Number(this.profile.mid) || 0);
       if (!(mid > 0) || this.mySpace.loading) return;
       const myGen = ++this.gen;
-      const order = this.mySpace.order || 'pubdate';
       if (this._mySpaceCache) delete this._mySpaceCache[order];
       this._mySpaceAllItems = [];
       this.mySpaceAllCount = 0;
@@ -9937,7 +10266,180 @@ export default {
       this.teardown('');
     },
     onUnload() {
+      this.clearMsgScrollTimers();
+      this.stopDlTimer();
       this.teardown('');
+    },
+    /* ---------- 视频离线缓存 ---------- */
+    stopDlTimer() {
+      if (this._dlTimer) {
+        clearInterval(this._dlTimer);
+        this._dlTimer = 0;
+      }
+    },
+    async refreshVideoCacheList() {
+      try {
+        const list = await pruneMissingCache(await loadVideoCache());
+        this.videoCache = list;
+        if (this.mySpace && this.mySpace.order === 'cache') {
+          this._mySpaceAllItems = list.slice();
+          this.mySpaceAllCount = list.length;
+          this.mySpace.items = list.slice();
+          this.mySpace.noMore = true;
+          this.mySpace.loading = false;
+          this.mySpace.status = '';
+        }
+      } catch (e) {
+        logWarn('[cache] refresh fail: ' + ((e && e.message) || e));
+      }
+    },
+    onToggleCacheManage() {
+      this.cacheManage = !this.cacheManage;
+    },
+    onToggleGuestCache() {
+      this.guestCacheOpen = !this.guestCacheOpen;
+      this.cacheManage = false;
+      if (this.guestCacheOpen) {
+        this.refreshVideoCacheList();
+      }
+    },
+    async onTapCachedItem(it) {
+      if (!it || !it.localPath) return;
+      if (this.cacheManage) {
+        await deleteCachedFile(it.localPath);
+        const next = removeCacheEntry(this.videoCache, it.key);
+        this.videoCache = next;
+        await saveVideoCache(next);
+        if (this.mySpace && this.mySpace.order === 'cache') {
+          this._mySpaceAllItems = next.slice();
+          this.mySpaceAllCount = next.length;
+          this.mySpace.items = next.slice();
+        }
+        if (!next.length) this.cacheManage = false;
+        logWarn('[cache] deleted key=' + it.key);
+        return;
+      }
+      this.onPlayItem(it);
+    },
+    async onTapDownload() {
+      const s = this.play && this.play.session;
+      if (!s || this.isLivePlay) return;
+      if (this.dlState.status === 'cached') {
+        this.play.note = '已缓存，可在「我的-视频缓存」查看';
+        return;
+      }
+      if (this.dlState.status === 'downloading') {
+        this.play.note = '正在下载中（' + this.dlState.progress + '%）…';
+        return;
+      }
+      if (this.dlJob && (this.dlJob.state === 'downloading' || this.dlJob.state === 'muxing')) {
+        this.play.note = '已有其他视频正在下载中，请稍候';
+        return;
+      }
+      const oa = s.openArgs;
+      if (!oa || !oa.input || oa.input.charAt(0) === '/') {
+        this.play.note = '请等待视频加载完成后再下载';
+        return;
+      }
+      const key = cacheKey(s.bvid, s.cid);
+      const r = await startVideoDownload({
+        videoUrl: oa.input,
+        audioUrl: oa.input2 || '',
+        userAgent: oa.userAgent || '',
+        referer: oa.referer || 'https://www.bilibili.com/',
+        bvid: s.bvid,
+        cid: s.cid
+      });
+      if (!r || !r.ok) {
+        this.play.note = (r && r.error) || '启动下载失败';
+        return;
+      }
+      const job = {
+        id: r.id,
+        key: key,
+        bvid: s.bvid,
+        cid: s.cid || 0,
+        savePath: r.savePath,
+        state: 'downloading',
+        progress: 0,
+        downloaded: 0,
+        total: 0,
+        size: 0,
+        error: '',
+        meta: {
+          bvid: s.bvid,
+          cid: s.cid || 0,
+          aid: s.aid || 0,
+          title: s.title || s.bvid,
+          part: s.part || '',
+          up: s.up || '',
+          upMid: s.upMid || 0,
+          upFace: s.upFace || '',
+          cover: s.cover || '',
+          desc: s.desc || '',
+          pubdate: s.pubdate || 0,
+          durationMs: s.durationMs || 0,
+          width: s.width || 1280,
+          height: s.height || 720,
+          qn: s.qn || 0,
+          localPath: r.savePath
+        }
+      };
+      this.dlJob = job;
+      this.play.note = '开始缓存视频…';
+      this.stopDlTimer();
+      const jobId = r.id;
+      const t = setInterval(async () => {
+        if (!this.dlJob || this.dlJob.id !== jobId) {
+          this.stopDlTimer();
+          return;
+        }
+        const p = await pollDownloadProgress(jobId);
+        if (!p || !this.dlJob || this.dlJob.id !== jobId) return;
+        if (p.state === 'done') {
+          this.stopDlTimer();
+          const entry = Object.assign({}, this.dlJob.meta, {
+            size: p.size || p.downloaded || 0,
+            cachedAt: Date.now()
+          });
+          const next = upsertCacheEntry(this.videoCache, entry);
+          this.videoCache = next;
+          await saveVideoCache(next);
+          if (this.mySpace && this.mySpace.order === 'cache') {
+            this._mySpaceAllItems = next.slice();
+            this.mySpaceAllCount = next.length;
+            this.mySpace.items = next.slice();
+          }
+          const curS = this.play && this.play.session;
+          if (curS && cacheKey(curS.bvid, curS.cid) === this.dlJob.key) {
+            this.play.note = '缓存完成（' + formatCacheSize(entry.size) + '）';
+          }
+          this.dlJob = null;
+          logWarn('[cache] done bvid=' + entry.bvid + ' size=' + entry.size);
+          return;
+        }
+        if (p.state === 'error' || p.state === 'cancelled') {
+          this.stopDlTimer();
+          const curS = this.play && this.play.session;
+          if (curS && cacheKey(curS.bvid, curS.cid) === this.dlJob.key) {
+            this.play.note = p.error ? '缓存失败：' + p.error : '缓存已取消';
+          }
+          this.dlJob = Object.assign({}, this.dlJob, {
+            state: p.state,
+            error: p.error || ''
+          });
+          logWarn('[cache] fail id=' + jobId + ' state=' + p.state + ' err=' + (p.error || ''));
+          return;
+        }
+        this.dlJob = Object.assign({}, this.dlJob, {
+          state: p.state,
+          progress: p.progress,
+          downloaded: p.downloaded,
+          total: p.total
+        });
+      }, 300);
+      this._dlTimer = t;
+      this._intervals.push(t);
     },
 
     /* ---------- 真机自检（storage 预置 bili_autotest 触发；

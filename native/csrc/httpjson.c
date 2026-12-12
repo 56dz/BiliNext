@@ -25,10 +25,16 @@
 #include <jsmodules/JSCModuleExtension.h>
 #include <quickjs/quickjs.h>
 
+#include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* ---------------- libcurl 最小声明（无需 curl 头文件） ---------------- */
 typedef void CURL;
@@ -58,8 +64,14 @@ extern const char *curl_easy_strerror(int code);
 #define CURLOPT_SSL_VERIFYPEER 64
 #define CURLOPT_SSL_VERIFYHOST 81
 #define CURLOPT_NOSIGNAL 99
+#define CURLOPT_NOPROGRESS 43
+#define CURLOPT_FAILONERROR 45
 #define CURLOPT_POST 47
 #define CURLOPT_POSTFIELDSIZE 60
+#define CURLOPT_LOW_SPEED_LIMIT 19
+#define CURLOPT_LOW_SPEED_TIME 20
+#define CURLOPT_PROGRESSDATA 10057
+#define CURLOPT_PROGRESSFUNCTION 20056
 #define CURLOPT_ACCEPT_ENCODING 10102
 #define CURLINFO_RESPONSE_CODE 0x200002
 
@@ -659,6 +671,548 @@ static JSValue js_cancel_all(JSContext *ctx, JSValueConst this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
+/* ---------------- 视频缓存：后台线程流式下载 + 进度轮询 + ffmpeg 无损封装 ---------------- */
+
+struct dl_job {
+    int id;
+    int state;      /* 0=downloading, 1=muxing, 2=done, 3=error, 4=cancelled */
+    int cancelled;
+    int progress;   /* 0..100 */
+    long long downloaded;
+    long long total;
+    long long finalSize;
+    char *videoUrl;
+    char *audioUrl;
+    char *headers;
+    char *savePath;
+    long timeoutMs;
+    char errMsg[256];
+    struct dl_job *next;
+};
+
+static struct dl_job *g_dl_jobs = NULL;
+static pthread_mutex_t g_dl_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_dl_next_id = 1;
+
+static int is_safe_cache_path(const char *p) {
+    size_t i, n;
+    if (!p || !p[0]) return 0;
+    n = strlen(p);
+    if (n > 512) return 0;
+    if (strncmp(p, "/userdisk/BiliNextCache/", 24) != 0 &&
+        strncmp(p, "/userdata/BiliNextCache/", 24) != 0) {
+        return 0;
+    }
+    if (strstr(p, "..") != NULL) return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c <= 0x20 || c >= 0x7f) return 0;
+    }
+    return 1;
+}
+
+static int ensure_cache_dir(const char *savePath) {
+    char dir[512];
+    const char *slash = strrchr(savePath, '/');
+    size_t len;
+    if (!slash) return -1;
+    len = (size_t)(slash - savePath);
+    if (len == 0 || len >= sizeof(dir)) return -1;
+    memcpy(dir, savePath, len);
+    dir[len] = '\0';
+    if (mkdir(dir, 0755) == 0 || errno == EEXIST) return 0;
+    return -1;
+}
+
+static void dl_set_error(struct dl_job *j, const char *msg) {
+    pthread_mutex_lock(&g_dl_mu);
+    if (j->cancelled) {
+        j->state = 4;
+    } else {
+        j->state = 3;
+        snprintf(j->errMsg, sizeof(j->errMsg), "%s", msg ? msg : "download failed");
+    }
+    pthread_mutex_unlock(&g_dl_mu);
+}
+
+struct dl_prog_ctx {
+    struct dl_job *job;
+    int basePct;
+    int spanPct;
+    long long written;
+    FILE *fp;
+};
+
+static size_t dl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    struct dl_prog_ctx *pc = (struct dl_prog_ctx *)userdata;
+    size_t n = size * nmemb;
+    size_t w;
+    if (!pc || !pc->fp) return 0;
+    w = fwrite(ptr, 1, n, pc->fp);
+    pc->written += (long long)w;
+    return w;
+}
+
+static int dl_progress_cb(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow) {
+    struct dl_prog_ctx *pc = (struct dl_prog_ctx *)clientp;
+    struct dl_job *j;
+    int pct;
+    (void)ultotal;
+    (void)ulnow;
+    if (!pc || !pc->job) return 0;
+    j = pc->job;
+
+    pthread_mutex_lock(&g_dl_mu);
+    if (j->cancelled) {
+        pthread_mutex_unlock(&g_dl_mu);
+        return 1; /* 非 0 立即中止 curl_easy_perform */
+    }
+    j->downloaded = (long long)(dlnow > 0 ? dlnow : (double)pc->written);
+    if (dltotal > 0) {
+        double ratio = dlnow / dltotal;
+        if (ratio < 0.0) ratio = 0.0;
+        if (ratio > 1.0) ratio = 1.0;
+        j->total = (long long)dltotal;
+        pct = pc->basePct + (int)(ratio * (double)pc->spanPct);
+        if (pct > pc->basePct + pc->spanPct) pct = pc->basePct + pc->spanPct;
+        if (pct > j->progress) j->progress = pct;
+    }
+    pthread_mutex_unlock(&g_dl_mu);
+    return 0;
+}
+
+static int dl_fetch_one(struct dl_job *j, const char *url, const char *headersText,
+                        const char *dstPath, int basePct, int spanPct, long timeoutMs,
+                        int insecure, long *statusOut, int *curlCodeOut, char *errOut, size_t errCap) {
+    CURL *h;
+    CURL_slist *list = NULL;
+    struct dl_prog_ctx pc;
+    int code;
+    long status = 0;
+
+    *statusOut = 0;
+    *curlCodeOut = 0;
+    errOut[0] = '\0';
+
+    memset(&pc, 0, sizeof(pc));
+    pc.job = j;
+    pc.basePct = basePct;
+    pc.spanPct = spanPct;
+    pc.fp = fopen(dstPath, "wb");
+    if (!pc.fp) {
+        snprintf(errOut, errCap, "fopen failed: errno=%d", errno);
+        return -1;
+    }
+
+    h = curl_easy_init();
+    if (!h) {
+        fclose(pc.fp);
+        unlink(dstPath);
+        snprintf(errOut, errCap, "curl_easy_init failed");
+        return -1;
+    }
+
+    if (headersText && headersText[0]) {
+        char *copy = dup_str(headersText);
+        if (copy) {
+            char *save = NULL;
+            char *line = strtok_r(copy, "\n", &save);
+            while (line) {
+                size_t l = strlen(line);
+                while (l && (line[l - 1] == '\r' || line[l - 1] == ' ')) line[--l] = '\0';
+                if (l) list = curl_slist_append(list, line);
+                line = strtok_r(NULL, "\n", &save);
+            }
+            free(copy);
+        }
+    }
+
+    curl_easy_setopt(h, CURLOPT_URL, url);
+    if (list) curl_easy_setopt(h, CURLOPT_HTTPHEADER, list);
+    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, dl_write_cb);
+    curl_easy_setopt(h, CURLOPT_WRITEDATA, &pc);
+    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(h, CURLOPT_PROGRESSFUNCTION, dl_progress_cb);
+    curl_easy_setopt(h, CURLOPT_PROGRESSDATA, &pc);
+    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(h, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, 15000L);
+    curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+    curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 30L);
+    if (timeoutMs > 0) curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, timeoutMs);
+    curl_easy_setopt(h, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2 | CURL_SSLVERSION_MAX_TLSv1_2);
+    if (insecure) {
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 0L);
+    } else {
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 2L);
+    }
+
+    code = curl_easy_perform(h);
+    *curlCodeOut = code;
+    curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
+    *statusOut = status;
+
+    if (list) curl_slist_free_all(list);
+    curl_easy_cleanup(h);
+    fclose(pc.fp);
+
+    if (code != 0) {
+        const char *msg = curl_easy_strerror(code);
+        unlink(dstPath);
+        snprintf(errOut, errCap, "curl#%d(HTTP %ld): %s", code, status, msg ? msg : "error");
+        return -1;
+    }
+    if (pc.written <= 0) {
+        unlink(dstPath);
+        snprintf(errOut, errCap, "empty response (HTTP %ld)", status);
+        return -1;
+    }
+    return 0;
+}
+
+static int dl_fetch_with_retry(struct dl_job *j, const char *url, const char *headersText,
+                               const char *dstPath, int basePct, int spanPct, long timeoutMs,
+                               char *errOut, size_t errCap) {
+    long status = 0;
+    int code = 0;
+    if (dl_fetch_one(j, url, headersText, dstPath, basePct, spanPct, timeoutMs, 0,
+                     &status, &code, errOut, errCap) == 0) {
+        return 0;
+    }
+    if (!j->cancelled && is_cert_error(code)) {
+        return dl_fetch_one(j, url, headersText, dstPath, basePct, spanPct, timeoutMs, 1,
+                            &status, &code, errOut, errCap);
+    }
+    return -1;
+}
+
+/* 固定 argv 的 fork + execl 调用 /bin/ffmpeg 无损合并音视频轨为 matroska，不经 shell。 */
+static int dl_mux_mkv(struct dl_job *j, const char *vpath, const char *apath, const char *outpath) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execl("/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+              "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
+        _exit(127);
+    }
+    for (;;) {
+        int st = 0;
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) {
+            return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+        }
+        if (r < 0) return -1;
+        pthread_mutex_lock(&g_dl_mu);
+        int cancel = j->cancelled;
+        pthread_mutex_unlock(&g_dl_mu);
+        if (cancel) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &st, 0);
+            return -1;
+        }
+        usleep(50000);
+    }
+}
+
+static void *dl_worker_thread(void *arg) {
+    struct dl_job *j = (struct dl_job *)arg;
+    char vpart[560];
+    char apart[560];
+    char tmpout[560];
+    char err[256];
+    int hasAudio = (j->audioUrl && j->audioUrl[0] != '\0');
+    struct stat st;
+
+    if (ensure_cache_dir(j->savePath) != 0) {
+        dl_set_error(j, "create cache dir failed");
+        return NULL;
+    }
+
+    if (!hasAudio) {
+        snprintf(vpart, sizeof(vpart), "%s.part", j->savePath);
+        if (dl_fetch_with_retry(j, j->videoUrl, j->headers, vpart, 0, 98, j->timeoutMs,
+                                err, sizeof(err)) != 0) {
+            unlink(vpart);
+            dl_set_error(j, err);
+            return NULL;
+        }
+        if (rename(vpart, j->savePath) != 0) {
+            unlink(vpart);
+            dl_set_error(j, "rename failed");
+            return NULL;
+        }
+    } else {
+        snprintf(vpart, sizeof(vpart), "%s.v.part", j->savePath);
+        snprintf(apart, sizeof(apart), "%s.a.part", j->savePath);
+        snprintf(tmpout, sizeof(tmpout), "%s.mux.part", j->savePath);
+
+        if (dl_fetch_with_retry(j, j->videoUrl, j->headers, vpart, 0, 82, j->timeoutMs,
+                                err, sizeof(err)) != 0) {
+            unlink(vpart);
+            dl_set_error(j, err);
+            return NULL;
+        }
+        if (dl_fetch_with_retry(j, j->audioUrl, j->headers, apart, 82, 13, j->timeoutMs,
+                                err, sizeof(err)) != 0) {
+            unlink(vpart);
+            unlink(apart);
+            dl_set_error(j, err);
+            return NULL;
+        }
+        pthread_mutex_lock(&g_dl_mu);
+        if (!j->cancelled) {
+            j->state = 1; /* muxing */
+            if (j->progress < 96) j->progress = 96;
+        }
+        pthread_mutex_unlock(&g_dl_mu);
+
+        if (dl_mux_mkv(j, vpart, apart, tmpout) != 0) {
+            unlink(vpart);
+            unlink(apart);
+            unlink(tmpout);
+            dl_set_error(j, "ffmpeg mux failed");
+            return NULL;
+        }
+        unlink(vpart);
+        unlink(apart);
+        if (rename(tmpout, j->savePath) != 0) {
+            unlink(tmpout);
+            dl_set_error(j, "rename muxed file failed");
+            return NULL;
+        }
+    }
+
+    pthread_mutex_lock(&g_dl_mu);
+    if (j->cancelled) {
+        unlink(j->savePath);
+        j->state = 4;
+    } else {
+        j->finalSize = (stat(j->savePath, &st) == 0) ? (long long)st.st_size : 0;
+        j->progress = 100;
+        j->state = 2; /* done */
+    }
+    pthread_mutex_unlock(&g_dl_mu);
+    return NULL;
+}
+
+/* startDownload(videoUrl, audioUrl, headers, savePath, timeoutMs) -> id */
+static JSValue js_start_download(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const char *vurl = NULL;
+    const char *aurl = NULL;
+    const char *headers = NULL;
+    const char *savePath = NULL;
+    int timeoutMs = 1800000;
+    struct dl_job *j = NULL;
+    pthread_t th;
+
+    (void)this_val;
+    if (argc < 4) return JS_NewInt32(ctx, 0);
+    vurl = JS_ToCString(ctx, argv[0]);
+    if (!vurl || !vurl[0]) {
+        if (vurl) JS_FreeCString(ctx, vurl);
+        return JS_NewInt32(ctx, 0);
+    }
+    if (!JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1])) aurl = JS_ToCString(ctx, argv[1]);
+    if (!JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) headers = JS_ToCString(ctx, argv[2]);
+    savePath = JS_ToCString(ctx, argv[3]);
+    if (argc > 4) JS_ToInt32(ctx, &timeoutMs, argv[4]);
+    if (timeoutMs < 0) timeoutMs = 1800000;
+
+    if (!savePath || !is_safe_cache_path(savePath)) {
+        JS_FreeCString(ctx, vurl);
+        if (aurl) JS_FreeCString(ctx, aurl);
+        if (headers) JS_FreeCString(ctx, headers);
+        if (savePath) JS_FreeCString(ctx, savePath);
+        return JS_NewInt32(ctx, 0);
+    }
+
+    j = (struct dl_job *)calloc(1, sizeof(struct dl_job));
+    if (!j) {
+        JS_FreeCString(ctx, vurl);
+        if (aurl) JS_FreeCString(ctx, aurl);
+        if (headers) JS_FreeCString(ctx, headers);
+        JS_FreeCString(ctx, savePath);
+        return JS_NewInt32(ctx, 0);
+    }
+    j->videoUrl = dup_str(vurl);
+    j->audioUrl = dup_str(aurl ? aurl : "");
+    j->headers = dup_str(headers ? headers : "");
+    j->savePath = dup_str(savePath);
+    j->timeoutMs = (long)timeoutMs;
+    j->state = 0;
+    j->progress = 0;
+
+    JS_FreeCString(ctx, vurl);
+    if (aurl) JS_FreeCString(ctx, aurl);
+    if (headers) JS_FreeCString(ctx, headers);
+    JS_FreeCString(ctx, savePath);
+
+    if (!j->videoUrl || !j->audioUrl || !j->headers || !j->savePath) {
+        free(j->videoUrl);
+        free(j->audioUrl);
+        free(j->headers);
+        free(j->savePath);
+        free(j);
+        return JS_NewInt32(ctx, 0);
+    }
+
+    pthread_mutex_lock(&g_dl_mu);
+    j->id = g_dl_next_id++;
+    j->next = g_dl_jobs;
+    g_dl_jobs = j;
+    pthread_mutex_unlock(&g_dl_mu);
+
+    if (pthread_create(&th, NULL, dl_worker_thread, j) != 0) {
+        struct dl_job **pp;
+        pthread_mutex_lock(&g_dl_mu);
+        pp = &g_dl_jobs;
+        while (*pp && *pp != j) pp = &(*pp)->next;
+        if (*pp == j) *pp = j->next;
+        pthread_mutex_unlock(&g_dl_mu);
+        free(j->videoUrl);
+        free(j->audioUrl);
+        free(j->headers);
+        free(j->savePath);
+        free(j);
+        return JS_NewInt32(ctx, 0);
+    }
+    pthread_detach(th);
+    return JS_NewInt32(ctx, j->id);
+}
+
+/* downloadProgress(id) -> JSON string or null */
+static JSValue js_download_progress(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    int id = 0;
+    struct dl_job *j;
+    struct resp_buf out;
+    const char *stStr = "downloading";
+    JSValue res;
+
+    (void)this_val;
+    if (argc < 1) return JS_NULL;
+    JS_ToInt32(ctx, &id, argv[0]);
+    if (id <= 0) return JS_NULL;
+
+    pthread_mutex_lock(&g_dl_mu);
+    j = g_dl_jobs;
+    while (j && j->id != id) j = j->next;
+    if (!j) {
+        pthread_mutex_unlock(&g_dl_mu);
+        return JS_NULL;
+    }
+    switch (j->state) {
+        case 0: stStr = "downloading"; break;
+        case 1: stStr = "muxing"; break;
+        case 2: stStr = "done"; break;
+        case 3: stStr = "error"; break;
+        case 4: stStr = "cancelled"; break;
+        default: stStr = "error"; break;
+    }
+    memset(&out, 0, sizeof(out));
+    buf_put(&out, "{\"id\":", 6);
+    buf_put_int(&out, j->id);
+    buf_put(&out, ",\"state\":", 9);
+    buf_put_json_string(&out, stStr, strlen(stStr));
+    buf_put(&out, ",\"progress\":", 12);
+    buf_put_int(&out, j->progress);
+    buf_put(&out, ",\"downloaded\":", 14);
+    {
+        char tmp[32];
+        snprintf(tmp, sizeof(tmp), "%lld", j->downloaded);
+        buf_put(&out, tmp, strlen(tmp));
+    }
+    buf_put(&out, ",\"total\":", 9);
+    {
+        char tmp[32];
+        snprintf(tmp, sizeof(tmp), "%lld", j->total);
+        buf_put(&out, tmp, strlen(tmp));
+    }
+    buf_put(&out, ",\"size\":", 8);
+    {
+        char tmp[32];
+        snprintf(tmp, sizeof(tmp), "%lld", j->finalSize);
+        buf_put(&out, tmp, strlen(tmp));
+    }
+    buf_put(&out, ",\"error\":", 9);
+    if (j->errMsg[0]) buf_put_json_string(&out, j->errMsg, strlen(j->errMsg));
+    else buf_put(&out, "null", 4);
+    buf_putc2(&out, '}');
+    pthread_mutex_unlock(&g_dl_mu);
+
+    res = JS_NewString(ctx, out.data ? out.data : "{}");
+    if (out.data) free(out.data);
+    return res;
+}
+
+/* cancelDownload(id) -> bool */
+static JSValue js_cancel_download(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    int id = 0;
+    struct dl_job *j;
+    int found = 0;
+
+    (void)this_val;
+    if (argc < 1) return JS_NewBool(ctx, 0);
+    JS_ToInt32(ctx, &id, argv[0]);
+    if (id <= 0) return JS_NewBool(ctx, 0);
+
+    pthread_mutex_lock(&g_dl_mu);
+    j = g_dl_jobs;
+    while (j && j->id != id) j = j->next;
+    if (j) {
+        j->cancelled = 1;
+        found = 1;
+    }
+    pthread_mutex_unlock(&g_dl_mu);
+    return JS_NewBool(ctx, found);
+}
+
+/* fileInfo(path) -> { exists:bool, size:number } */
+static JSValue js_file_info(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const char *p = NULL;
+    struct stat st;
+    JSValue obj = JS_NewObject(ctx);
+    int ok = 0;
+    long long sz = 0;
+
+    (void)this_val;
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+        p = JS_ToCString(ctx, argv[0]);
+        if (p) {
+            if (is_safe_cache_path(p) && stat(p, &st) == 0 && S_ISREG(st.st_mode)) {
+                ok = 1;
+                sz = (long long)st.st_size;
+            }
+            JS_FreeCString(ctx, p);
+        }
+    }
+    JS_SetPropertyStr(ctx, obj, "exists", JS_NewBool(ctx, ok));
+    JS_SetPropertyStr(ctx, obj, "size", JS_NewFloat64(ctx, (double)sz));
+    return obj;
+}
+
+/* deleteFile(path) -> { ok:bool } */
+static JSValue js_delete_file(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const char *p = NULL;
+    JSValue obj = JS_NewObject(ctx);
+    int ok = 0;
+
+    (void)this_val;
+    if (argc >= 1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+        p = JS_ToCString(ctx, argv[0]);
+        if (p) {
+            if (is_safe_cache_path(p)) {
+                ok = (unlink(p) == 0 || errno == ENOENT) ? 1 : 0;
+            }
+            JS_FreeCString(ctx, p);
+        }
+    }
+    JS_SetPropertyStr(ctx, obj, "ok", JS_NewBool(ctx, ok));
+    return obj;
+}
+
 static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JSValue def = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, def, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
@@ -666,12 +1220,22 @@ static int httpjson_module_init(JSContext *ctx, JSModuleDef *m) {
     JS_SetPropertyStr(ctx, def, "takeResult", JS_NewCFunction(ctx, js_take_result, "takeResult", 1));
     JS_SetPropertyStr(ctx, def, "cancelAll", JS_NewCFunction(ctx, js_cancel_all, "cancelAll", 0));
     JS_SetPropertyStr(ctx, def, "getBinary", JS_NewCFunction(ctx, js_get_binary, "getBinary", 3));
+    JS_SetPropertyStr(ctx, def, "startDownload", JS_NewCFunction(ctx, js_start_download, "startDownload", 5));
+    JS_SetPropertyStr(ctx, def, "downloadProgress", JS_NewCFunction(ctx, js_download_progress, "downloadProgress", 1));
+    JS_SetPropertyStr(ctx, def, "cancelDownload", JS_NewCFunction(ctx, js_cancel_download, "cancelDownload", 1));
+    JS_SetPropertyStr(ctx, def, "fileInfo", JS_NewCFunction(ctx, js_file_info, "fileInfo", 1));
+    JS_SetPropertyStr(ctx, def, "deleteFile", JS_NewCFunction(ctx, js_delete_file, "deleteFile", 1));
     JS_SetModuleExport(ctx, m, "default", def);
     JS_SetModuleExport(ctx, m, "postSync", JS_NewCFunction(ctx, js_post_sync, "postSync", 5));
     JS_SetModuleExport(ctx, m, "startPost", JS_NewCFunction(ctx, js_start_post, "startPost", 4));
     JS_SetModuleExport(ctx, m, "takeResult", JS_NewCFunction(ctx, js_take_result, "takeResult", 1));
     JS_SetModuleExport(ctx, m, "cancelAll", JS_NewCFunction(ctx, js_cancel_all, "cancelAll", 0));
     JS_SetModuleExport(ctx, m, "getBinary", JS_NewCFunction(ctx, js_get_binary, "getBinary", 3));
+    JS_SetModuleExport(ctx, m, "startDownload", JS_NewCFunction(ctx, js_start_download, "startDownload", 5));
+    JS_SetModuleExport(ctx, m, "downloadProgress", JS_NewCFunction(ctx, js_download_progress, "downloadProgress", 1));
+    JS_SetModuleExport(ctx, m, "cancelDownload", JS_NewCFunction(ctx, js_cancel_download, "cancelDownload", 1));
+    JS_SetModuleExport(ctx, m, "fileInfo", JS_NewCFunction(ctx, js_file_info, "fileInfo", 1));
+    JS_SetModuleExport(ctx, m, "deleteFile", JS_NewCFunction(ctx, js_delete_file, "deleteFile", 1));
     return 0;
 }
 
@@ -685,6 +1249,11 @@ static JSModuleDef *httpjson_module_load(JSContext *ctx, const char *moduleName)
         JS_AddModuleExport(ctx, m, "takeResult");
         JS_AddModuleExport(ctx, m, "cancelAll");
         JS_AddModuleExport(ctx, m, "getBinary");
+        JS_AddModuleExport(ctx, m, "startDownload");
+        JS_AddModuleExport(ctx, m, "downloadProgress");
+        JS_AddModuleExport(ctx, m, "cancelDownload");
+        JS_AddModuleExport(ctx, m, "fileInfo");
+        JS_AddModuleExport(ctx, m, "deleteFile");
         return m;
     }
     return NULL;

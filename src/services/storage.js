@@ -21,7 +21,9 @@ export const KEYS = {
   // 外观与主题（schema 见 theme.js）
   theme: 'bili_theme',
   // 在线公告已忽略 ID 列表（schema 见 announcement.js）
-  announcement: 'bili_announcement'
+  announcement: 'bili_announcement',
+  // 视频缓存元数据列表（schema 见 video_cache.js）
+  videoCache: 'bili_video_cache'
 };
 
 export const SESSION_SCHEMA_VERSION = 2;
