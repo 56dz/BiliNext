@@ -162,7 +162,33 @@ export function normalizeSearchLive(raw) {
   };
 }
 
-// 按 key 去重追加（三类条目统一 key）；总长受 MAX_ITEMS 限制 → 返回 {items, added, capped}
+// 用户搜索条目（search_type=bili_user）→ {kind:'bili_user', mid, name, face, ...} | null
+//   字段（2026-12-13 探针实测）：mid、uname、usign、upic、fans、videos、level、is_live、room_id、official_verify
+export function normalizeSearchUser(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const mid = Math.floor(Number(raw.mid) || 0);
+  if (!(mid > 0)) return null;
+  const off = raw.official_verify || {};
+  const sign = stripHtml(raw.usign || raw.sign || '').replace(/[\r\n]+/g, ' ').trim();
+  const verifyDesc = stripHtml(off.desc || raw.verify_info || '').replace(/[\r\n]+/g, ' ').trim();
+  return {
+    kind: 'bili_user',
+    key: 'u:' + mid,
+    mid: mid,
+    name: stripHtml(raw.uname || raw.name || '') || ('UP ' + mid),
+    face: normalizeCover(raw.upic || raw.face || ''),
+    sign: sign,
+    fans: Math.max(0, Math.floor(Number(raw.fans) || 0)),
+    videos: Math.max(0, Math.floor(Number(raw.videos) || 0)),
+    level: Math.max(0, Math.floor(Number(raw.level) || 0)),
+    verifyDesc: verifyDesc,
+    isLive: Number(raw.is_live) === 1,
+    roomid: Math.max(0, Math.floor(Number(raw.room_id) || 0)),
+    source: 'search'
+  };
+}
+
+// 按 key 去重追加（四类条目统一 key）；总长受 MAX_ITEMS 限制 → 返回 {items, added, capped}
 export function appendDeduped(existing, incoming) {
   const seen = {};
   const out = [];
@@ -227,10 +253,13 @@ export async function fetchPopular(client, pn) {
 }
 
 // 搜索（WBI 签名；mixinKey 由 play_session.ensureMixin 提供会话级缓存）
-// searchType: 'video' | 'article'(图文/专栏) | 'live'(直播间)
+// searchType: 'video' | 'article'(图文/专栏) | 'live'(直播间) | 'bili_user'(用户)
 // → {ok, items, page, noMore, total} | {ok:false, stage, message}
 export function searchBili(client, mixinKey, keyword, page, searchType) {
-  const st = searchType === 'article' || searchType === 'live' ? searchType : 'video';
+  const st =
+    searchType === 'article' || searchType === 'live' || searchType === 'bili_user'
+      ? searchType
+      : 'video';
   return _searchType(client, mixinKey, keyword, page, st);
 }
 
@@ -263,6 +292,7 @@ function _searchType(client, mixinKey, keyword, page, searchType) {
         let it = null;
         if (searchType === 'article') it = normalizeSearchArticle(raw);
         else if (searchType === 'live') it = normalizeSearchLive(raw);
+        else if (searchType === 'bili_user') it = normalizeSearchUser(raw);
         else it = normalizeSearch(raw);
         if (it) items.push(it);
       });

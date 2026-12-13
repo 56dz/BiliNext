@@ -431,11 +431,8 @@
             <text class="nx-search-ico" :style="themeStyles.accentText">●</text>
             <text class="nx-search-kw" :style="keyword ? themeStyles.text : themeStyles.textDim">{{ keyword || '搜索视频、UP主或图文（点击输入）' }}</text>
           </div>
-          <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
-            <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
-          </div>
-          <div v-if="searchHistory.length" class="nx-search-clear" :style="showSearchHistory ? themeStyles.accentBox : themeStyles.card" @click="toggleSearchHistory">
-            <text class="nx-search-clear-t" :style="showSearchHistory ? themeStyles.accentText : themeStyles.text">历史</text>
+          <div v-if="keyword || searchType" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
+            <text class="nx-search-clear-t" :style="themeStyles.text">{{ keyword ? '清空' : '取消' }}</text>
           </div>
           <div class="nx-feedback-btn" :style="themeStyles.card" @click="onOpenTicket">
             <text class="nx-feedback-t" :style="themeStyles.text">工单反馈</text>
@@ -457,7 +454,7 @@
         </div>
 
         <scroller ref="homeScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @scroll="onHomeScroll" @loadmore="onHomeLoadMore" @scrolltolower="onHomeLoadMore">
-          <div v-if="searchHistory.length && (showSearchHistory || (!homeDisplayItems.length && !loading && !keyword))" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
+          <div v-if="searchHistory.length && !!searchType && !homeDisplayItems.length && !loading && !keyword" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
             <div class="shist-head">
               <text class="shist-title" :style="themeStyles.text">搜索历史</text>
               <div class="shist-clear" :style="themeStyles.pill" @click="onSearchHistoryClear">
@@ -488,7 +485,28 @@
               </div>
             </div>
           </div>
-          <div v-else class="nx-grid4" :style="L.gridNext">
+          <div v-if="searchType === 'bili_user'" class="nx-user-list" :style="L.wideNext">
+            <div v-for="it in homeDisplayItems" :key="it.key || ('u:' + it.mid)" class="nx-user-card" :style="s2(L.artCardNext, themeStyles.card)" @click="openUserFromSearch(it)">
+              <div class="nx-user-ava" :style="themeStyles.accentBox">
+                <image v-if="it.face" class="nx-user-ava-img" :src="it.face" :width="44" :height="44"></image>
+                <text v-else class="nx-user-ava-t" :style="themeStyles.accentText">{{ (it.name || 'U').slice(0, 1) }}</text>
+              </div>
+              <div class="nx-user-info">
+                <div class="nx-user-head">
+                  <text class="nx-user-name" :style="themeStyles.text">{{ it.name }}</text>
+                  <div v-if="it.level > 0" class="nx-user-lv" :style="themeStyles.pill">
+                    <text class="nx-user-lv-t" :style="themeStyles.textDim">Lv.{{ it.level }}</text>
+                  </div>
+                  <div v-if="it.isLive" class="nx-user-badge" :style="themeStyles.accentBox">
+                    <text class="nx-user-badge-t" :style="themeStyles.accentText">直播中</text>
+                  </div>
+                </div>
+                <text class="nx-user-stats" :style="themeStyles.textDim">{{ userMetaText(it) }}</text>
+                <text v-if="it.sign || it.verifyDesc" class="nx-user-sign" :style="themeStyles.textDim">{{ it.sign || it.verifyDesc }}</text>
+              </div>
+            </div>
+          </div>
+          <div v-if="searchType !== 'article' && searchType !== 'bili_user'" class="nx-grid4" :style="L.gridNext">
             <div v-for="it in homeDisplayItems" :key="it.key || it.bvid" class="nx-card4" :style="s2(L.cardNext, themeStyles.card)" @click="onPlayItem(it)">
               <image class="nx-thumb4" :src="it.cover" :width="L.numNext.card" :height="L.numNext.thumbH" :style="L.thumbNext"></image>
               <div class="nx-card4-body" :style="L.vinfoNext">
@@ -508,12 +526,12 @@
               <text class="more-text" :style="themeStyles.accentText">{{ loading ? '加载中…' : '刷新' }}</text>
             </div>
           </div>
-          <div v-if="!homeDisplayItems.length && !loading && searchType === 'article' && !keyword" class="nx-art-empty" :style="s2(L.wideNext, themeStyles.card)" @click="onOpenInput">
-            <text class="nx-art-empty-title" :style="themeStyles.text">搜索 B 站专栏与图文</text>
-            <text class="nx-art-empty-desc" :style="themeStyles.textDim">点击上方搜索框输入关键词，即可以杂志双列卡片浏览专栏文章</text>
+          <div v-if="!homeDisplayItems.length && !loading && !!searchType && !keyword" class="nx-art-empty" :style="s2(L.wideNext, themeStyles.card)" @click="onOpenInput">
+            <text class="nx-art-empty-title" :style="themeStyles.text">{{ searchEmptyTitle }}</text>
+            <text class="nx-art-empty-desc" :style="themeStyles.textDim">{{ searchEmptyDesc }}</text>
           </div>
           <div v-else-if="!homeDisplayItems.length && !loading" class="empty" :style="L.wideNext">
-            <text class="empty-text" :style="themeStyles.textDim">{{ statusText || (keyword ? '未找到相关内容' : (searchType === 'video' ? '暂无内容 · 点击刷新重试' : '点击顶部搜索栏输入关键词')) }}</text>
+            <text class="empty-text" :style="themeStyles.textDim">{{ statusText || (keyword ? '未找到相关内容' : (!searchType ? '暂无内容 · 点击刷新重试' : '点击顶部搜索栏输入关键词')) }}</text>
           </div>
         </scroller>
       </div>
@@ -525,11 +543,8 @@
             <text class="nx-search-ico" :style="themeStyles.accentText">●</text>
             <text class="nx-search-kw" :style="keyword ? themeStyles.text : themeStyles.textDim">{{ keyword || '搜索视频、UP主或图文（点击输入）' }}</text>
           </div>
-          <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
-            <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
-          </div>
-          <div v-if="searchHistory.length" class="nx-search-clear" :style="showSearchHistory ? themeStyles.accentBox : themeStyles.card" @click="toggleSearchHistory">
-            <text class="nx-search-clear-t" :style="showSearchHistory ? themeStyles.accentText : themeStyles.text">历史</text>
+          <div v-if="keyword || searchType" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
+            <text class="nx-search-clear-t" :style="themeStyles.text">{{ keyword ? '清空' : '取消' }}</text>
           </div>
           <div class="nx-feedback-btn" :style="themeStyles.card" @click="onOpenTicket">
             <text class="nx-feedback-t" :style="themeStyles.text">工单反馈</text>
@@ -550,22 +565,6 @@
           </div>
         </div>
         <scroller ref="hotScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @scroll="onHotScroll" @loadmore="onHotLoadMore" @scrolltolower="onHotLoadMore">
-          <div v-if="searchHistory.length && showSearchHistory" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
-            <div class="shist-head">
-              <text class="shist-title" :style="themeStyles.text">搜索历史</text>
-              <div class="shist-clear" :style="themeStyles.pill" @click="onSearchHistoryClear">
-                <text class="shist-clear-t" :style="themeStyles.textDim">清空</text>
-              </div>
-            </div>
-            <div class="shist-wrap">
-              <div v-for="kw in searchHistory" :key="'hsh' + kw" class="shist-chip" :style="themeStyles.pill">
-                <text class="shist-kw" :style="themeStyles.text" @click="onSearchHistoryTap(kw)">{{ kw }}</text>
-                <div class="shist-del" @click="onSearchHistoryDel(kw)">
-                  <text class="shist-del-t" :style="themeStyles.textDim">×</text>
-                </div>
-              </div>
-            </div>
-          </div>
           <div class="nx-grid4" :style="L.gridNext">
             <div v-for="(it, idx) in hotDisplayItems" :key="it.bvid" class="nx-card4" :style="s2(L.cardNext, themeStyles.card)" @click="onPlayItem(it)">
               <image class="nx-thumb4" :src="it.cover" :width="L.numNext.card" :height="L.numNext.thumbH" :style="L.thumbNext"></image>
@@ -2429,13 +2428,14 @@ const TABS = [
   { id: 'setting', label: '设置' }
 ];
 
-// 搜索三分栏（与 feed.js searchBili 的 search_type 对应）：
-//   video/article/live 三栏本版全部可用。live 直连 B 站 FLV 源、本机 MPP 硬解
+// 搜索四分栏（与 feed.js searchBili 的 search_type 对应）：
+//   video/article/live/bili_user 四栏本版全部可用。live 直连 B 站 FLV 源、本机 MPP 硬解
 //   （见 services/bili/live.js）；未开播时播放页会给出「主播未开播」提示。
 const SEARCH_TYPES_UI = [
   { id: 'video', label: '视频' },
   { id: 'article', label: '图文' },
-  { id: 'live', label: '直播' }
+  { id: 'live', label: '直播' },
+  { id: 'bili_user', label: '用户' }
 ];
 
 // 二维码内容 = TV 变体 url（cookie 在 poll 响应 body 的 cookie_info；取证注释见 qrlogin.js）
@@ -2656,11 +2656,11 @@ export default {
       mode: 'browse', // browse=列表 | play=视频 | article=图文详情
       rcmdItems: [],
       hotItems: [],
-      // 搜索三分栏（视频/图文/直播）：按类型独立缓存结果与分页；searchItems 为 computed 活跃视图
-      searchType: 'video',
-      searchResults: { video: [], article: [], live: [] },
-      searchPages: { video: 1, article: 1, live: 1 },
-      searchNoMoreMap: { video: false, article: false, live: false },
+      // 搜索四分栏（视频/图文/直播/用户）：默认未选中('')；按类型独立缓存结果与分页
+      searchType: '',
+      searchResults: { video: [], article: [], live: [], bili_user: [] },
+      searchPages: { video: 1, article: 1, live: 1, bili_user: 1 },
+      searchNoMoreMap: { video: false, article: false, live: false, bili_user: false },
       hotPn: 1,
       hotNoMore: false,
       hotMorePn: 0, // 推荐耗尽后用热门续底的页码（与 hot tab 独立）
@@ -2668,7 +2668,6 @@ export default {
       keyword: '',
       /* 本地搜索历史（关键词，newest-first，最多 20 条；loadLocal 时从 storage 读入） */
       searchHistory: [],
-      showSearchHistory: false,
       loading: false,
       statusText: '',
       // 评论上下文：视频=type 1（oid=aid）、图文=type 12（oid=专栏 aid）——回复/加载共用
@@ -3001,8 +3000,8 @@ export default {
       return list.length ? list[0] : null;
     },
     homeRawItems() {
-      if (this.keyword) return this.searchResults[this.searchType] || [];
-      if (this.searchType === 'video') return this.rcmdItems;
+      if (this.keyword) return this.searchResults[this.searchType || 'video'] || [];
+      if (!this.searchType) return this.rcmdItems;
       return this.searchResults[this.searchType] || [];
     },
     homeDisplayItems() {
@@ -3077,9 +3076,23 @@ export default {
       const idx = this.ann.index >= 0 && this.ann.index < this.ann.items.length ? this.ann.index : 0;
       return this.ann.items[idx] || null;
     },
-    // 搜索活跃类型的条目视图（三分栏：视频/图文/直播各自缓存，切换零请求）
+    // 搜索活跃类型的条目视图（四分栏：视频/图文/直播/用户各自缓存，切换零请求）
     searchItems() {
-      return this.searchResults[this.searchType] || [];
+      return this.searchResults[this.searchType || 'video'] || [];
+    },
+    searchEmptyTitle() {
+      if (this.searchType === 'article') return '搜索 B 站专栏与图文';
+      if (this.searchType === 'live') return '搜索 B 站直播间';
+      if (this.searchType === 'bili_user') return '搜索 B 站用户';
+      if (this.searchType === 'video') return '搜索 B 站视频';
+      return '搜索 B 站内容';
+    },
+    searchEmptyDesc() {
+      if (this.searchType === 'article') return '点击上方搜索框输入关键词，即可以杂志双列卡片浏览专栏文章';
+      if (this.searchType === 'live') return '点击上方搜索框输入关键词，即可查找正在开播的直播间';
+      if (this.searchType === 'bili_user') return '点击上方搜索框输入关键词，即可查找 UP 主并进入个人主页';
+      if (this.searchType === 'video') return '点击上方搜索框输入关键词，即可浏览与播放相关视频投稿';
+      return '点击上方搜索框输入关键词进行搜索';
     },
     // 评论面板返回按钮文案（跟随所在模式）
     commentsBackLabel() {
@@ -3797,13 +3810,14 @@ export default {
     // 头像已按用户决定移除（笔端 ImageLoader 对 face 路径不显示、dev机200 无法复现差异；
     // 昵称/等级仍由 profile 展示）
     moreBtnText() {
+      const st = this.searchType || 'video';
       if (this.tab === 'rcmd') {
         if (this.homeDisplayItems.length < this.homeRawItems.length) return '加载更多';
-        return (this.keyword ? this.searchNoMoreMap[this.searchType] : this.moreNoMore) ? '没有更多了' : '加载更多';
+        return (this.keyword ? this.searchNoMoreMap[st] : this.moreNoMore) ? '没有更多了' : '加载更多';
       }
       if (this.tab === 'search') {
         if (this.homeDisplayItems.length < this.homeRawItems.length) return '加载更多';
-        return this.searchNoMoreMap[this.searchType] ? '没有更多了' : '加载更多';
+        return this.searchNoMoreMap[st] ? '没有更多了' : '加载更多';
       }
       if (this.hotDisplayItems.length < this.hotItems.length) return '加载更多';
       return this.hotNoMore ? '没有更多了' : '加载更多';
@@ -4009,6 +4023,7 @@ export default {
     this._scrollY = { rcmd: 0, hot: 0, mine: 0, space: 0 };
     this._playBackMode = 'browse';
     this._spaceBackMode = 'browse';
+    this._searchReturnTab = 'rcmd';
     this._spaceOpeningAt = 0;
     this._spaceLastReqAt = 0;
     this._spaceCache = {};
@@ -4370,6 +4385,10 @@ export default {
       this.stopQr();
       this.tab = id;
       this.statusText = '';
+      if ((id === 'rcmd' || id === 'hot') && !this.keyword) {
+        this.searchType = '';
+        this._searchReturnTab = id;
+      }
       /* 设置页纯本地；「我的」页按需加载当前登录用户的 B 站个人主页；「私信」按需拉取会话。 */
       if (id === 'setting') return;
       if (id === 'mine') {
@@ -4445,7 +4464,7 @@ export default {
       try {
         if (id === 'search') {
           if (!this.keyword) return { ok: false, stage: 'param', message: '未输入关键词' };
-          const st = searchTypeOverride || this.searchType;
+          const st = searchTypeOverride || this.searchType || 'video';
           const mx = await ensureMixinResult(this.makeCtx(this.gen));
           if (!mx.ok) {
             logWarn('[bili] wbi fail stage=' + mx.stage + ' code=' + (mx.code != null ? mx.code : '-') + ' ' + mx.message);
@@ -4476,6 +4495,7 @@ export default {
     },
     homeBatchSize() {
       if (this.tab === 'rcmd' && this.searchType === 'article') return 6;
+      if (this.tab === 'rcmd' && this.searchType === 'bili_user') return 6;
       const cols = (this.L && this.L.gridNext && this.L.gridNext.cols) ||
         (this.L && this.L.num && this.L.num.cols) || 4;
       return cols * 3;
@@ -4507,7 +4527,7 @@ export default {
         return;
       }
       if (this.keyword) await this.loadMoreSearch();
-      else if (this.searchType === 'video') await this.loadMoreFromHot();
+      else if (!this.searchType) await this.loadMoreFromHot();
       this.resetScrollerLoadmore('homeScroller');
     },
     async onHotLoadMore() {
@@ -4526,7 +4546,8 @@ export default {
       this.resetScrollerLoadmore('hotScroller');
     },
     async loadTab(id, myGen) {
-      const st = this.searchType;
+      const st = this.searchType || 'video';
+      if (id === 'search' && !this.searchType) this.searchType = st;
       this.loading = true;
       if (this.gen === myGen) this.statusText = '加载中…';
       let r = await this.loadTabOnce(id, st);
@@ -4547,7 +4568,7 @@ export default {
         return;
       }
       // 首屏也裁到列数整数倍，保证第一屏就是整行（4列网格）
-      const cols = (id === 'search' && st === 'article')
+      const cols = (id === 'search' && (st === 'article' || st === 'bili_user'))
         ? 1
         : (this.L && this.L.gridNext ? this.L.gridNext.cols : this.L.num.cols);
       const first = trimToGridRows(r.items, cols);
@@ -4602,7 +4623,7 @@ export default {
       //（skill 指引：输入法触发的 onHide 不得执行 teardown，否则 gen++ 会让确认结果被丢弃）
       this.imBusy = true;
       try {
-        const r = await input.open({ value: this.keyword, placeholder: '输入视频关键词', maxlength: 30 });
+        const r = await input.open({ value: this.keyword, placeholder: '输入搜索关键词', maxlength: 30 });
         if (this.gen !== myGen) return;
         if (r && r.error) {
           this.statusText = '输入法不可用(' + r.error + ')';
@@ -4623,17 +4644,23 @@ export default {
     },
     /* 发起一次新关键词搜索（输入法确认 / 点搜索历史共用），并记进本地搜索历史。 */
     async runSearch(kw) {
-      this.showSearchHistory = false;
+      if (!this.searchType) {
+        if (!this._searchReturnTab) this._searchReturnTab = this.tab === 'hot' ? 'hot' : 'rcmd';
+        this.searchType = 'video';
+      } else if (!this._searchReturnTab) {
+        this._searchReturnTab = this.tab === 'hot' ? 'hot' : 'rcmd';
+      }
       this.keyword = kw;
       this.searchHistory = pushSearchHistory(this.searchHistory, kw);
       saveSearchHistory(this.searchHistory);
-      // 新关键词：三分栏全部重置（切到 search tab 由 loadTab 拉当前类型首屏）
-      this.searchResults = { video: [], article: [], live: [] };
-      this.searchPages = { video: 1, article: 1, live: 1 };
-      this.searchNoMoreMap = { video: false, article: false, live: false };
+      // 新关键词：四分栏全部重置（切到 search tab 由 loadTab 拉当前类型首屏）
+      this.searchResults = { video: [], article: [], live: [], bili_user: [] };
+      this.searchPages = { video: 1, article: 1, live: 1, bili_user: 1 };
+      this.searchNoMoreMap = { video: false, article: false, live: false, bili_user: false };
       this.homeVisibleLimit = this.homeBatchSize();
       this.statusText = '搜索「' + kw + '」…';
       if (this.tab !== 'rcmd') {
+        if (this.tab === 'hot') this._searchReturnTab = 'hot';
         this.tab = 'rcmd';
       }
       const myGen = ++this.gen;
@@ -4641,36 +4668,36 @@ export default {
     },
     clearSearch() {
       const myGen = ++this.gen;
-      if (this._scrollY) this._scrollY.rcmd = 0;
+      const backTab = this.tab === 'hot' ? 'hot' : (this._searchReturnTab === 'hot' ? 'hot' : 'rcmd');
+      this._searchReturnTab = backTab;
+      if (this._scrollY && backTab === 'rcmd') this._scrollY.rcmd = 0;
       this.keyword = '';
-      this.searchType = 'video';
-      this.tab = 'rcmd';
+      this.searchType = '';
+      this.tab = backTab;
       this.loading = false;
       this.statusText = '';
-      this.searchResults = { video: [], article: [], live: [] };
-      this.searchPages = { video: 1, article: 1, live: 1 };
-      this.searchNoMoreMap = { video: false, article: false, live: false };
+      this.searchResults = { video: [], article: [], live: [], bili_user: [] };
+      this.searchPages = { video: 1, article: 1, live: 1, bili_user: 1 };
+      this.searchNoMoreMap = { video: false, article: false, live: false, bili_user: false };
       this.homeVisibleLimit = this.homeBatchSize();
-      if (!this.rcmdItems.length) {
-        this.loadTab('rcmd', myGen);
+      if (backTab === 'hot') {
+        if (!this.hotItems.length) this.loadTab('hot', myGen);
+        else this.restoreBrowseScroll();
+      } else {
+        if (!this.rcmdItems.length) this.loadTab('rcmd', myGen);
+        else this.restoreBrowseScroll();
       }
-    },
-    toggleSearchHistory() {
-      this.showSearchHistory = !this.showSearchHistory;
     },
     async onSearchHistoryTap(kw) {
       if (!kw) return;
-      this.showSearchHistory = false;
       await this.runSearch(kw);
     },
     onSearchHistoryDel(kw) {
       this.searchHistory = removeSearchHistory(this.searchHistory, kw);
       saveSearchHistory(this.searchHistory);
-      if (!this.searchHistory.length) this.showSearchHistory = false;
     },
     onSearchHistoryClear() {
       this.searchHistory = [];
-      this.showSearchHistory = false;
       saveSearchHistory([]);
     },
     // 刷新：清缓存重拉（登录态下推荐可能轮换；匿名同参固定——见 feed.js 实测）
@@ -4680,6 +4707,7 @@ export default {
       const myGen = ++this.gen;
       this.stopPoll();
       if (id === 'rcmd') {
+        if (!this.keyword && this.searchType) return;
         if (this._scrollY) this._scrollY.rcmd = 0;
         this.rcmdItems = [];
         this.homeVisibleLimit = this.homeBatchSize();
@@ -4728,9 +4756,9 @@ export default {
       logWarn('[bili] rcmd+hot 续底 +' + merged.added + ' total=' + this.rcmdItems.length + ' pn=' + this.hotMorePn +
         (cut.trimmed ? ' trim=' + cut.trimmed : ''));
     },
-    // 搜索翻页（search/type 支持 page；三分栏各自独立分页）
+    // 搜索翻页（search/type 支持 page；四分栏各自独立分页）
     async loadMoreSearch() {
-      const st = this.searchType;
+      const st = this.searchType || 'video';
       const list = this.searchResults[st] || [];
       const step = this.homeBatchSize();
       const cur = this.homeVisibleLimit > 0 ? this.homeVisibleLimit : step;
@@ -4760,7 +4788,7 @@ export default {
       this.searchPages[st] = r.page;
       this.searchNoMoreMap[st] = r.noMore;
       const merged = appendDeduped(this.searchResults[st], r.items);
-      const cols = st === 'article' ? 1 : (this.L && this.L.gridNext ? this.L.gridNext.cols : this.L.num.cols);
+      const cols = (st === 'article' || st === 'bili_user') ? 1 : (this.L && this.L.gridNext ? this.L.gridNext.cols : this.L.num.cols);
       const cut = trimToGridRows(merged.items, cols);
       this.searchResults[st] = cut.items;
       this.homeVisibleLimit = Math.min(cut.items.length, cur + step);
@@ -4769,11 +4797,14 @@ export default {
         (cut.trimmed ? ' trim=' + cut.trimmed : ''));
     },
 
-    /* ---------- 搜索三分栏切换 / 图文 / 直播 ---------- */
+    /* ---------- 搜索四分栏切换 / 图文 / 直播 / 用户 ---------- */
     // 切换类型：有缓存零请求；有关键词且该类型为空 → 自动补拉首屏
     setSearchType(id) {
       if (this.searchType === id && this.tab === 'rcmd') return;
       const myGen = ++this.gen;
+      if ((!this.searchType && !this.keyword) || this.tab === 'hot') {
+        this._searchReturnTab = this.tab === 'hot' ? 'hot' : 'rcmd';
+      }
       if (this._scrollY) this._scrollY.rcmd = 0;
       this.loading = false;
       this.searchType = id;
@@ -4781,17 +4812,25 @@ export default {
       this.statusText = '';
       if (this.tab === 'hot') this.tab = 'rcmd';
       if (this.tab === 'rcmd') {
-        if (this.keyword && !this.searchResults[id].length) {
+        if (this.keyword && !(this.searchResults[id] && this.searchResults[id].length)) {
           this.loadTab('search', myGen);
-        } else if (!this.keyword && id === 'video' && !this.rcmdItems.length) {
-          this.loadTab('rcmd', myGen);
         }
         return;
       }
       if (this.tab !== 'search') return;
-      if (this.keyword && !this.searchResults[id].length) {
+      if (this.keyword && !(this.searchResults[id] && this.searchResults[id].length)) {
         this.loadTab('search', myGen);
       }
+    },
+    userMetaText(it) {
+      if (!it) return '';
+      const fansStr = it.fans > 0 ? formatCount(it.fans) : '0';
+      return '粉丝 ' + fansStr + ' · 投稿 ' + (it.videos || 0);
+    },
+    async openUserFromSearch(it) {
+      if (!it || !(it.mid > 0)) return;
+      this._spaceBackMode = 'browse';
+      await this.openSpace({ mid: it.mid, name: it.name || '', face: it.face || '' });
     },
     /* ---------- 外观与主题 ---------- */
     setSettingsCat(cat) {

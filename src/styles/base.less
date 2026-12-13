@@ -3662,8 +3662,8 @@
 
 .nx-seg-btn {
   height: 9.7744vh;
-  padding-left: 1.25vw;
-  padding-right: 1.25vw;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
   border-radius: 0.7292vw;
   border-width: 1px;
   border-color: rgba(255, 255, 255, 0);
@@ -3912,6 +3912,134 @@
   line-height: 1.5625vw;
   text-align: center;
   lines: 2;
+}
+
+/* 用户搜索 2 列卡片 */
+.nx-user-list {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.nx-user-card {
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  padding-top: 2.2556vh;
+  padding-bottom: 2.2556vh;
+  margin-bottom: 2.6316vh;
+  border-radius: 0.9375vw;
+  border-width: 1px;
+  border-color: @card-border-color;
+  background-color: @card-background-color;
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+}
+
+.nx-user-card:active {
+  opacity: 0.75;
+}
+
+.nx-user-ava {
+  width: 4.5833vw;
+  height: 4.5833vw;
+  border-radius: 2.2917vw;
+  margin-right: 1.0417vw;
+  flex-shrink: 0;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+.nx-user-ava-img {
+  width: 4.5833vw;
+  height: 4.5833vw;
+  border-radius: 2.2917vw;
+}
+
+.nx-user-ava-t {
+  font-size: 1.6667vw;
+  font-weight: 700;
+  lines: 1;
+}
+
+.nx-user-info {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0%;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.nx-user-head {
+  flex-direction: row;
+  align-items: center;
+}
+
+.nx-user-name {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0%;
+  font-size: 1.25vw;
+  line-height: 1.6667vw;
+  font-weight: 600;
+  color: @text-color;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.nx-user-lv {
+  flex-shrink: 0;
+  margin-left: 0.5208vw;
+  padding-left: 0.5208vw;
+  padding-right: 0.5208vw;
+  padding-top: 0.3759vh;
+  padding-bottom: 0.3759vh;
+  border-radius: 0.4167vw;
+  background-color: @ctrl-background;
+}
+
+.nx-user-lv-t {
+  font-size: 0.9375vw;
+  line-height: 1.1458vw;
+  font-weight: 600;
+  lines: 1;
+}
+
+.nx-user-badge {
+  flex-shrink: 0;
+  margin-left: 0.4167vw;
+  padding-left: 0.5208vw;
+  padding-right: 0.5208vw;
+  padding-top: 0.3759vh;
+  padding-bottom: 0.3759vh;
+  border-radius: 0.4167vw;
+  border-width: 1px;
+}
+
+.nx-user-badge-t {
+  font-size: 0.9375vw;
+  line-height: 1.1458vw;
+  font-weight: 600;
+  lines: 1;
+}
+
+.nx-user-stats {
+  margin-top: 0.7519vh;
+  font-size: 1.0417vw;
+  line-height: 1.3542vw;
+  color: @text-color-dim;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.nx-user-sign {
+  margin-top: 0.5639vh;
+  font-size: 1.0417vw;
+  line-height: 1.3542vw;
+  color: @text-color-dim;
+  lines: 1;
+  text-overflow: ellipsis;
 }
 
 /* ---------- 私信双栏页面 ---------- */

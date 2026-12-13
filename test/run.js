@@ -369,6 +369,7 @@ async function main() {
     normalizeSearch,
     normalizeSearchArticle,
     normalizeSearchLive,
+    normalizeSearchUser,
     normalizeCover,
     formatDuration,
     formatCount,
@@ -2300,6 +2301,57 @@ async function main() {
     assert.strictEqual(r.items[0].kind, 'live');
     assert.strictEqual(r.items[0].roomid, 5);
     assert.strictEqual(r.noMore, true);
+  });
+  test('feed: normalizeSearchUser 与 searchBili(bili_user) 用户搜索解析', async () => {
+    const u = normalizeSearchUser({
+      mid: 946974,
+      uname: '<em class="keyword">影视飓风</em>',
+      usign: '无限进步！\n欢迎关注',
+      upic: '//i2.hdslb.com/bfs/face/abc.jpg',
+      fans: 19306719,
+      videos: 945,
+      level: 6,
+      is_live: 1,
+      room_id: 173551,
+      official_verify: { type: 0, desc: '百大UP主' }
+    });
+    assert.strictEqual(u.kind, 'bili_user');
+    assert.strictEqual(u.key, 'u:946974');
+    assert.strictEqual(u.mid, 946974);
+    assert.strictEqual(u.name, '影视飓风');
+    assert.strictEqual(u.sign, '无限进步！ 欢迎关注');
+    assert.strictEqual(u.face, 'http://archive.biliimg.com/bfs/face/abc.jpg');
+    assert.strictEqual(u.fans, 19306719);
+    assert.strictEqual(u.videos, 945);
+    assert.strictEqual(u.level, 6);
+    assert.strictEqual(u.isLive, true);
+    assert.strictEqual(u.roomid, 173551);
+    assert.strictEqual(normalizeSearchUser({ uname: 'no-mid' }), null);
+    assert.strictEqual(normalizeSearchUser(null), null);
+
+    let seenUrl = '';
+    const body = JSON.stringify({
+      code: 0,
+      data: {
+        result: [{ mid: 10086, uname: '测试UP', usign: '简介', upic: '//i0.hdslb.com/bfs/face/u.jpg', fans: 520, videos: 12, level: 5 }],
+        numPages: 2,
+        numResults: 25
+      }
+    });
+    const c = createClient({
+      get: async (uUrl) => {
+        seenUrl = uUrl;
+        return { statusCode: 200, body: body };
+      }
+    });
+    const r = await searchBili(c, 'a'.repeat(32), '测试UP', 1, 'bili_user');
+    assert.strictEqual(r.ok, true, r.message);
+    assert.ok(seenUrl.indexOf('search_type=bili_user') > 0, seenUrl);
+    assert.strictEqual(r.items.length, 1);
+    assert.strictEqual(r.items[0].kind, 'bili_user');
+    assert.strictEqual(r.items[0].mid, 10086);
+    assert.strictEqual(r.noMore, false);
+    assert.strictEqual(r.total, 25);
   });
 
   /* ---------------- 图文详情（专栏正文三形态解析） ---------------- */
@@ -8368,6 +8420,40 @@ async function main() {
     assert.ok(vueSrc.indexOf('ptPreviewReplies') > 0 && vueSrc.indexOf('更多评论请点击评论区按钮查看') > 0, '简介下方剩余空间必须展示预览评论及底部引导文案');
     assert.ok(vueSrc.indexOf('openPtComments') > 0 && vueSrc.indexOf('closePtComments') > 0, '竖屏播放态必须包含评论抽屉切换');
     assert.ok(lessSrc.indexOf('.pt-slot {') > 0 && lessSrc.indexOf('.pt-story-wrap {') > 0 && lessSrc.indexOf('.pt-poverlay-bar {') > 0, 'base.less 必须定义竖屏 Story 与悬浮进度条样式');
+  });
+
+  test('页面接线: 搜索默认未选中 + 视频/图文/直播/用户引导与历史 + 清空回原页 + 搜索用户', () => {
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const lessSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'styles', 'base.less'), 'utf8');
+
+    // 1. 默认 searchType 为空（视频/图文/直播/用户均未选中），且包含 bili_user 选项
+    assert.ok(vueSrc.includes("searchType: '',"), 'searchType 默认必须为空字符串（未选中状态）');
+    assert.ok(vueSrc.includes("{ id: 'bili_user', label: '用户' }"), 'SEARCH_TYPES_UI 必须包含用户分栏');
+    assert.ok(vueSrc.includes("searchResults: { video: [], article: [], live: [], bili_user: [] }"), 'searchResults 必须包含四类分栏');
+
+    // 2. 点击视频/图文/直播/用户均展示搜索历史（其上方）+ 空态引导卡（.nx-art-empty），且顶栏已移除冗余「历史」按钮
+    assert.ok(!vueSrc.includes('toggleSearchHistory'), '主页顶栏已移除「历史」按钮');
+    assert.ok(
+      vueSrc.includes('v-if="searchHistory.length && !!searchType && !homeDisplayItems.length && !loading && !keyword"'),
+      '选中任意搜索分类且无关键词时须在上方展示搜索历史'
+    );
+    assert.ok(
+      vueSrc.includes('v-if="!homeDisplayItems.length && !loading && !!searchType && !keyword" class="nx-art-empty"'),
+      '视频/图文/直播/用户未输关键词时须统一展示空态引导卡'
+    );
+    assert.ok(vueSrc.includes('if (!this.searchType) return this.rcmdItems;'), '仅未选中搜索分类时展示推荐流');
+
+    // 3. 清空返回一开始的界面（推荐或热门）
+    assert.ok(
+      vueSrc.includes("const backTab = this.tab === 'hot' ? 'hot' : (this._searchReturnTab === 'hot' ? 'hot' : 'rcmd');"),
+      'clearSearch 必须返回发起搜索前的推荐或热门页'
+    );
+    assert.ok(vueSrc.includes("this.searchType = '';") && vueSrc.includes('this.tab = backTab;'), 'clearSearch 必须重置 searchType 并切回 backTab');
+
+    // 4. 用户搜索卡片渲染与点击打开主页
+    assert.ok(vueSrc.includes('class="nx-user-list"') && vueSrc.includes('class="nx-user-card"'), '模板必须包含用户搜索卡片列表');
+    assert.ok(vueSrc.includes('openUserFromSearch(it)') && vueSrc.includes('await this.openSpace({ mid: it.mid'), '点击用户搜索卡片必须进入个人主页');
+    assert.ok(lessSrc.includes('.nx-user-list {') && lessSrc.includes('.nx-user-card {') && lessSrc.includes('.nx-user-ava {'), 'base.less 必须定义用户搜索卡片样式');
   });
 
 }
