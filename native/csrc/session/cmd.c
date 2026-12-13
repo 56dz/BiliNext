@@ -1054,27 +1054,47 @@ int pb2_bt_pcm_detect(char *out, int out_cap) {
     if (!out || out_cap <= 0) return -1;
     out[0] = '\0';
 
-    /* ① 首选 bluealsa-aplay -L（拿到的是完整 PCM 名，最省事） */
+    /* ① 首选 bluealsa-aplay -L（拿到的是完整 PCM 名，最省事）
+     * 坑 4（X7 Pro 真机工单 #4）：bluealsa-aplay -L 在 X7 Pro 上不会崩溃，
+     * 但会同时列出 PROFILE=sco（通话 8k/16k 单声道）和 PROFILE=a2dp，且 sco
+     * 常排在第一行！旧代码命中第一条 "bluealsa:" 就直接返回，导致误选 SCO：
+     * 音质变成通话单声道、AVRCP 音量失效、且触发约 1.3s 额外音画不同步。
+     * 必须只接受 PROFILE=a2dp，跳过 sco；若列表里无 a2dp 则走 BlueZ 回退。 */
     fp = popen(PB2_BT_LIST_CMD, "r");
     if (fp) {
+        int saw_sco = 0;
         while (fgets(line, sizeof(line), fp)) {
             char *p = strstr(line, "bluealsa:");
             if (p) {
                 char *end = p;
+                char cand[256];
+                size_t len;
                 while (*end && *end != ' ' && *end != '\n' && *end != '\r' &&
                        *end != '\t') {
                     end++;
                 }
-                if (end > p && (int)(end - p) < out_cap) {
-                    memcpy(out, p, (size_t)(end - p));
-                    out[end - p] = '\0';
-                    pclose(fp);
-                    pb2_logf("bt: pcm via bluealsa-aplay -L -> %s", out);
-                    return 0;
+                len = (size_t)(end - p);
+                if (len == 0 || len >= sizeof(cand) || (int)len >= out_cap) {
+                    continue;
                 }
+                memcpy(cand, p, len);
+                cand[len] = '\0';
+                if (!strstr(cand, "PROFILE=a2dp") && !strstr(cand, "PROFILE=A2DP")) {
+                    if (strstr(cand, "PROFILE=sco") || strstr(cand, "PROFILE=SCO")) {
+                        saw_sco = 1;
+                    }
+                    continue;
+                }
+                memcpy(out, cand, len + 1);
+                pclose(fp);
+                pb2_logf("bt: pcm via bluealsa-aplay -L -> %s", out);
+                return 0;
             }
         }
         pclose(fp);
+        if (saw_sco) {
+            pb2_logf("bt: bluealsa-aplay -L only listed SCO, fallback to bluetoothctl A2DP");
+        }
     }
 
     /* ② 回退 BlueZ（本机 bluealsa-aplay -L 会崩，这是实际生效的路径） */

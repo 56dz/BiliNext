@@ -548,8 +548,8 @@
  * 词条是胶囊 chip，横向排、自动换行；每个 chip = 词（点了重搜）+ ×（删一条）。
  * 不用逗号选择器、不让一个元素同时命中两条规则（falcon styler 的老坑）。 */
 .shist-head {
-  height: 28px;
-  margin-top: 6px;
+  height: 10.5263vh;
+  margin-top: 2.2556vh;
   flex-direction: row;
   align-items: center;
 }
@@ -557,7 +557,7 @@
 .shist-title {
   flex-grow: 1;
   flex-shrink: 1;
-  flex-basis: 0px;
+  flex-basis: 0%;
   font-size: 1.3542vw;
   font-weight: 600;
   color: @text-color;
@@ -565,10 +565,10 @@
 }
 
 .shist-clear {
-  height: 26px;
-  padding-left: 12px;
-  padding-right: 12px;
-  border-radius: 13px;
+  height: 9.7744vh;
+  padding-left: 1.25vw;
+  padding-right: 1.25vw;
+  border-radius: 1.3542vw;
   justify-content: center;
   align-items: center;
   background-color: @card-background-color;
@@ -581,23 +581,24 @@
 .shist-clear-t {
   font-size: 1.25vw;
   color: @text-color-dim;
+  lines: 1;
 }
 
 .shist-wrap {
-  margin-top: 6px;
-  margin-bottom: 10px;
+  margin-top: 2.2556vh;
+  margin-bottom: 3.7594vh;
   flex-direction: row;
   flex-wrap: wrap;
 }
 
 .shist-chip {
-  height: 30px;
-  margin-right: 8px;
-  margin-bottom: 8px;
-  padding-left: 12px;
+  height: 11.2782vh;
+  margin-right: 0.8333vw;
+  margin-bottom: 3.0075vh;
+  padding-left: 1.25vw;
   flex-direction: row;
   align-items: center;
-  border-radius: 15px;
+  border-radius: 1.5625vw;
   background-color: @card-background-color;
 }
 
@@ -613,8 +614,8 @@
 }
 
 .shist-del {
-  width: 30px;
-  height: 30px;
+  width: 3.125vw;
+  height: 11.2782vh;
   justify-content: center;
   align-items: center;
 }
@@ -626,6 +627,7 @@
 .shist-del-t {
   font-size: 1.4583vw;
   color: @text-color-dim;
+  lines: 1;
 }
 
 .stype {

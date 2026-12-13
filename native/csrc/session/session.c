@@ -2396,20 +2396,20 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
         if ((strncmp(cn, "audio/mpeg", 10) == 0 && mpegversion == 4) ||
             strstr(cn, "aac") || strstr(cn, "AAC")) {
             snprintf(desc, sizeof(desc),
-                     "queue max-size-buffers=32 max-size-bytes=0 max-size-time=0 ! "
+                     "queue max-size-buffers=200 max-size-bytes=0 max-size-time=0 ! "
                      "aacparse ! faad ! audioconvert ! audioresample ! "
                      "audio/x-raw,rate=48000,channels=2 ! volume name=vvol ! "
                      "%s", asink_arg);
         } else if (strstr(cn, "x-ac3") || strstr(cn, "x-eac3") || strstr(cn, "x-a52")) {
             snprintf(desc, sizeof(desc),
-                     "queue max-size-buffers=32 ! ac3parse ! a52dec ! audioconvert ! "
+                     "queue max-size-buffers=200 max-size-bytes=0 max-size-time=0 ! ac3parse ! a52dec ! audioconvert ! "
                      "audioresample ! audio/x-raw,rate=48000,channels=2 ! volume name=vvol ! "
                      "%s", asink_arg);
         } else {
             /* 未知音频编码：只要有 parser 就走通用链路，失败也只是没声音 */
             pb2_logf("pad-added: audio caps %s, trying generic chain", cn);
             snprintf(desc, sizeof(desc),
-                     "queue max-size-buffers=32 ! decodebin ! audioconvert ! "
+                     "queue max-size-buffers=200 max-size-bytes=0 max-size-time=0 ! decodebin ! audioconvert ! "
                      "audioresample ! audio/x-raw,rate=48000,channels=2 ! volume name=vvol ! "
                      "%s", asink_arg);
         }
@@ -4824,9 +4824,25 @@ static void do_open(pb2_open_req_t *req) {
             }
         }
         while (pb2_now_ms() - t_gate < gate_ms) {
-            int v_ok = g_w.vbranch &&
-                       atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed) > 0;
-            int a_ok = want_audio ? g_w.abranch : 1;
+            /* 【工单 #4 修复】起播门必须确认 vsink 和 asink 真正完成 PAUSED preroll，
+             * 而不是只看 probe.frames > 0（probe 在分支入口 queue 之前，首包刚进队列
+             * 就会 > 0，此时 mppvideodec 还没解出首帧，切 PLAYING 后 alsasink 立刻出声
+             * 而画面卡住追赶 → 用户感知「加载卡一下但耳机已经有声音了」）。
+             * gst_element_get_state(..., 0) 非阻塞检查 bin 是否已达 PAUSED（内部 sink
+             * 已拿到首个解码帧 / 首个 PCM 缓冲），两路都就绪再一起切 PLAYING。 */
+            int v_ok = 0;
+            int a_ok = want_audio ? 0 : 1;
+            if (g_w.vbranch && g_w.vsink &&
+                atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed) > 0) {
+                GstState vcur = GST_STATE_NULL, vpend = GST_STATE_NULL;
+                GstStateChangeReturn vsr = gst_element_get_state(g_w.vsink, &vcur, &vpend, 0);
+                v_ok = (vsr == GST_STATE_CHANGE_SUCCESS && vcur >= GST_STATE_PAUSED);
+            }
+            if (want_audio && g_w.abranch && g_w.asink) {
+                GstState acur = GST_STATE_NULL, apend = GST_STATE_NULL;
+                GstStateChangeReturn asr = gst_element_get_state(g_w.asink, &acur, &apend, 0);
+                a_ok = (asr == GST_STATE_CHANGE_SUCCESS && acur >= GST_STATE_PAUSED);
+            }
             /*
              * 【3.6.3 关键】门内必须自己读 bus ERROR。
              * 抢不到平面时管线会在几十毫秒内报错（sink 起不来），但 worker

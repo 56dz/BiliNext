@@ -1884,21 +1884,27 @@ static int detect_bt_pcm(char *out, int n) {
     if (!out || n <= 0) return -1;
     out[0] = '\0';
     fp = popen(BT_LIST_CMD, "r");
-    if (!fp) return -1;
-    while (fgets(line, sizeof(line), fp)) {
-        char *p = strstr(line, "bluealsa:");
-        if (p) {
-            char *end = p;
-            while (*end && *end != ' ' && *end != '\n' && *end != '\r' && *end != '\t') end++;
-            if (end > p && (int)(end - p) < n) {
-                memcpy(out, p, (size_t)(end - p));
-                out[end - p] = '\0';
+    if (fp) {
+        while (fgets(line, sizeof(line), fp)) {
+            char *p = strstr(line, "bluealsa:");
+            if (p) {
+                char *end = p;
+                char cand[256];
+                size_t len;
+                while (*end && *end != ' ' && *end != '\n' && *end != '\r' && *end != '\t') end++;
+                len = (size_t)(end - p);
+                if (len == 0 || len >= sizeof(cand) || (int)len >= n) continue;
+                memcpy(cand, p, len);
+                cand[len] = '\0';
+                /* 跳过通话 PROFILE=sco，只选媒体 PROFILE=a2dp */
+                if (!strstr(cand, "PROFILE=a2dp") && !strstr(cand, "PROFILE=A2DP")) continue;
+                memcpy(out, cand, len + 1);
                 pclose(fp);
                 return 0;
             }
         }
+        pclose(fp);
     }
-    pclose(fp);
     /* v2.3.1：bluealsa-aplay -L 在本机崩溃 ⇒ 回退 BlueZ，否则蓝牙永远选不中。 */
     if (detect_bt_pcm_bluez(out, n) == 0) {
         fprintf(stderr, "[PLAYER] bt via bluetoothctl: %s\n", out);

@@ -434,6 +434,9 @@
           <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
             <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
           </div>
+          <div v-if="searchHistory.length" class="nx-search-clear" :style="showSearchHistory ? themeStyles.accentBox : themeStyles.card" @click="toggleSearchHistory">
+            <text class="nx-search-clear-t" :style="showSearchHistory ? themeStyles.accentText : themeStyles.text">历史</text>
+          </div>
           <div class="nx-feedback-btn" :style="themeStyles.card" @click="onOpenTicket">
             <text class="nx-feedback-t" :style="themeStyles.text">工单反馈</text>
           </div>
@@ -454,6 +457,22 @@
         </div>
 
         <scroller ref="homeScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @scroll="onHomeScroll" @loadmore="onHomeLoadMore" @scrolltolower="onHomeLoadMore">
+          <div v-if="searchHistory.length && (showSearchHistory || (!homeDisplayItems.length && !loading && !keyword))" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
+            <div class="shist-head">
+              <text class="shist-title" :style="themeStyles.text">搜索历史</text>
+              <div class="shist-clear" :style="themeStyles.pill" @click="onSearchHistoryClear">
+                <text class="shist-clear-t" :style="themeStyles.textDim">清空</text>
+              </div>
+            </div>
+            <div class="shist-wrap">
+              <div v-for="kw in searchHistory" :key="'sh' + kw" class="shist-chip" :style="themeStyles.pill">
+                <text class="shist-kw" :style="themeStyles.text" @click="onSearchHistoryTap(kw)">{{ kw }}</text>
+                <div class="shist-del" @click="onSearchHistoryDel(kw)">
+                  <text class="shist-del-t" :style="themeStyles.textDim">×</text>
+                </div>
+              </div>
+            </div>
+          </div>
           <div v-if="searchType === 'article'" class="nx-art-list" :style="L.wideNext">
             <div v-for="it in homeDisplayItems" :key="it.key || it.id" class="nx-art-card" :style="s2(L.artCardNext, themeStyles.card)" @click="openArticle(it)">
               <image v-if="it.cover" class="nx-art-cover" :src="it.cover" :width="108" :height="68" resize="cover"></image>
@@ -489,22 +508,6 @@
               <text class="more-text" :style="themeStyles.accentText">{{ loading ? '加载中…' : '刷新' }}</text>
             </div>
           </div>
-          <div v-if="!homeDisplayItems.length && !loading && searchType !== 'video' && !keyword && searchHistory.length" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
-            <div class="shist-head">
-              <text class="shist-title" :style="themeStyles.text">搜索历史</text>
-              <div class="shist-clear" :style="themeStyles.pill" @click="onSearchHistoryClear">
-                <text class="shist-clear-t" :style="themeStyles.textDim">清空</text>
-              </div>
-            </div>
-            <div class="shist-wrap">
-              <div v-for="kw in searchHistory" :key="'sh' + kw" class="shist-chip" :style="themeStyles.pill">
-                <text class="shist-kw" :style="themeStyles.text" @click="onSearchHistoryTap(kw)">{{ kw }}</text>
-                <div class="shist-del" @click="onSearchHistoryDel(kw)">
-                  <text class="shist-del-t" :style="themeStyles.textDim">×</text>
-                </div>
-              </div>
-            </div>
-          </div>
           <div v-if="!homeDisplayItems.length && !loading && searchType === 'article' && !keyword" class="nx-art-empty" :style="s2(L.wideNext, themeStyles.card)" @click="onOpenInput">
             <text class="nx-art-empty-title" :style="themeStyles.text">搜索 B 站专栏与图文</text>
             <text class="nx-art-empty-desc" :style="themeStyles.textDim">点击上方搜索框输入关键词，即可以杂志双列卡片浏览专栏文章</text>
@@ -525,6 +528,9 @@
           <div v-if="keyword" class="nx-search-clear" :style="themeStyles.card" @click="clearSearch">
             <text class="nx-search-clear-t" :style="themeStyles.text">清空</text>
           </div>
+          <div v-if="searchHistory.length" class="nx-search-clear" :style="showSearchHistory ? themeStyles.accentBox : themeStyles.card" @click="toggleSearchHistory">
+            <text class="nx-search-clear-t" :style="showSearchHistory ? themeStyles.accentText : themeStyles.text">历史</text>
+          </div>
           <div class="nx-feedback-btn" :style="themeStyles.card" @click="onOpenTicket">
             <text class="nx-feedback-t" :style="themeStyles.text">工单反馈</text>
           </div>
@@ -544,6 +550,22 @@
           </div>
         </div>
         <scroller ref="hotScroller" class="nx-scroll" :style="L.wideNext" loadmoreoffset="60" @scroll="onHotScroll" @loadmore="onHotLoadMore" @scrolltolower="onHotLoadMore">
+          <div v-if="searchHistory.length && showSearchHistory" class="nx-set-card" :style="s2(L.wideNext, themeStyles.card)">
+            <div class="shist-head">
+              <text class="shist-title" :style="themeStyles.text">搜索历史</text>
+              <div class="shist-clear" :style="themeStyles.pill" @click="onSearchHistoryClear">
+                <text class="shist-clear-t" :style="themeStyles.textDim">清空</text>
+              </div>
+            </div>
+            <div class="shist-wrap">
+              <div v-for="kw in searchHistory" :key="'hsh' + kw" class="shist-chip" :style="themeStyles.pill">
+                <text class="shist-kw" :style="themeStyles.text" @click="onSearchHistoryTap(kw)">{{ kw }}</text>
+                <div class="shist-del" @click="onSearchHistoryDel(kw)">
+                  <text class="shist-del-t" :style="themeStyles.textDim">×</text>
+                </div>
+              </div>
+            </div>
+          </div>
           <div class="nx-grid4" :style="L.gridNext">
             <div v-for="(it, idx) in hotDisplayItems" :key="it.bvid" class="nx-card4" :style="s2(L.cardNext, themeStyles.card)" @click="onPlayItem(it)">
               <image class="nx-thumb4" :src="it.cover" :width="L.numNext.card" :height="L.numNext.thumbH" :style="L.thumbNext"></image>
@@ -805,7 +827,13 @@
                   </div>
                 </div>
                 <div v-if="mySpace.items.length && mySpace.loading" class="empty">
-                  <text class="empty-text" :style="themeStyles.textDim">加载中…</text>
+                  <text class="empty-text" :style="themeStyles.textDim">{{ mySpace.status || '加载中…' }}</text>
+                </div>
+                <div v-else-if="mySpace.items.length && (mySpace.items.length < mySpaceAllCount || !mySpace.noMore)" class="empty" @click="onMySpaceLoadMore">
+                  <text class="empty-text" :style="themeStyles.accentText">{{ mySpace.status ? (mySpace.status + ' · 点击重试') : '点击加载更多' }}</text>
+                </div>
+                <div v-else-if="mySpace.items.length && mySpace.noMore" class="empty">
+                  <text class="empty-text" :style="themeStyles.textDim">没有更多了</text>
                 </div>
                 <div v-if="!mySpace.items.length" class="empty">
                   <text class="empty-text" :style="themeStyles.textDim">{{ mySpaceEmptyText }}</text>
@@ -2020,7 +2048,13 @@
               </div>
             </div>
             <div v-if="space.items.length && space.loading" class="empty">
-              <text class="empty-text" :style="themeStyles.textDim">加载中…</text>
+              <text class="empty-text" :style="themeStyles.textDim">{{ space.status || '加载中…' }}</text>
+            </div>
+            <div v-else-if="space.items.length && (space.items.length < spaceAllCount || !space.noMore)" class="empty" @click="onSpaceLoadMore">
+              <text class="empty-text" :style="themeStyles.accentText">{{ space.status ? (space.status + ' · 点击重试') : '点击加载更多' }}</text>
+            </div>
+            <div v-else-if="space.items.length && space.noMore" class="empty">
+              <text class="empty-text" :style="themeStyles.textDim">没有更多了</text>
             </div>
             <div v-if="!space.items.length" class="empty">
               <text class="empty-text" :style="themeStyles.textDim">{{ spaceEmptyText }}</text>
@@ -2634,6 +2668,7 @@ export default {
       keyword: '',
       /* 本地搜索历史（关键词，newest-first，最多 20 条；loadLocal 时从 storage 读入） */
       searchHistory: [],
+      showSearchHistory: false,
       loading: false,
       statusText: '',
       // 评论上下文：视频=type 1（oid=aid）、图文=type 12（oid=专栏 aid）——回复/加载共用
@@ -4588,6 +4623,7 @@ export default {
     },
     /* 发起一次新关键词搜索（输入法确认 / 点搜索历史共用），并记进本地搜索历史。 */
     async runSearch(kw) {
+      this.showSearchHistory = false;
       this.keyword = kw;
       this.searchHistory = pushSearchHistory(this.searchHistory, kw);
       saveSearchHistory(this.searchHistory);
@@ -4619,16 +4655,22 @@ export default {
         this.loadTab('rcmd', myGen);
       }
     },
+    toggleSearchHistory() {
+      this.showSearchHistory = !this.showSearchHistory;
+    },
     async onSearchHistoryTap(kw) {
       if (!kw) return;
+      this.showSearchHistory = false;
       await this.runSearch(kw);
     },
     onSearchHistoryDel(kw) {
       this.searchHistory = removeSearchHistory(this.searchHistory, kw);
       saveSearchHistory(this.searchHistory);
+      if (!this.searchHistory.length) this.showSearchHistory = false;
     },
     onSearchHistoryClear() {
       this.searchHistory = [];
+      this.showSearchHistory = false;
       saveSearchHistory([]);
     },
     // 刷新：清缓存重拉（登录态下推荐可能轮换；匿名同参固定——见 feed.js 实测）
@@ -9439,70 +9481,86 @@ export default {
       this.resetScrollerLoadmore(spaceKey === 'space' ? 'spaceScroller' : 'mySpaceScroller');
     },
     async loadSpaceVideos(mid, pn, order, myGen, append) {
+      this._spaceLoadGen = myGen;
       this.space.loading = true;
       this.space.status = append ? '加载更多…' : '加载中…';
-      if (order === 'dynamic') {
-        const r = await fetchSpaceDynamics(this.client, mid, { offset: append ? this.space.dynamicOffset : '' });
-        if (this.gen !== myGen) return;
-        this.space.loading = false;
+      try {
+        if (order === 'dynamic') {
+          const r = await fetchSpaceDynamics(this.client, mid, { offset: append ? this.space.dynamicOffset : '' });
+          if (this.gen !== myGen) {
+            if (this.space.status === '加载中…' || this.space.status === '加载更多…') this.space.status = '';
+            return;
+          }
+          if (!r || !r.ok) {
+            this.space.status = (r && r.message) || '动态加载失败';
+            logWarn('[bili] space dynamic fail mid=' + mid + ' ' + this.space.status);
+            return;
+          }
+          const prevAll = append ? (this._spaceAllItems || this.space.items) : [];
+          const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
+          if (append) {
+            this._spaceAllItems = merged.items;
+            this.spaceAllCount = merged.items.length;
+            const nextCount = Math.min(merged.items.length, this.space.items.length + this.spaceBatchSize());
+            this.space.items = merged.items.slice(0, nextCount);
+          } else {
+            this.applySpaceItemsChunked('space', merged.items, myGen, '_spaceChunkTimer');
+          }
+          this.space.dynamicOffset = r.offset || '';
+          this.space.noMore = r.noMore || (append && merged.added === 0);
+          this.space.status = (append && merged.added === 0) ? '没有更多了' : '';
+          this._spaceCache.dynamic = {
+            items: merged.items,
+            dynamicOffset: this.space.dynamicOffset,
+            noMore: this.space.noMore
+          };
+          logWarn('[bili] space dynamic ok mid=' + mid + ' n=' + merged.items.length);
+          return;
+        }
+        const r = await this.fetchSpaceVideosQueued(mid, pn, order, myGen, (s) => {
+          this.space.status = s;
+        });
+        if (this.gen !== myGen || (r && r.stale)) {
+          if (this.space.status === '加载中…' || this.space.status === '加载更多…') this.space.status = '';
+          return;
+        }
         if (!r || !r.ok) {
-          this.space.status = (r && r.message) || '动态加载失败';
-          logWarn('[bili] space dynamic fail mid=' + mid + ' ' + this.space.status);
+          this.space.status = (r && r.message) || '加载失败';
+          logWarn('[bili] space videos fail mid=' + mid + ' order=' + order + ' pn=' + pn + ' ' + this.space.status);
           return;
         }
         const prevAll = append ? (this._spaceAllItems || this.space.items) : [];
         const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
+        /* 工单 #5：作者投稿绝不做 trimToGridRows 整行裁剪，否则少于 5 条投稿的 UP 主会整页变空，
+         * 多页尾部余数作品也会被静默吞掉。 */
+        const full = merged.items;
         if (append) {
-          this._spaceAllItems = merged.items;
-          this.spaceAllCount = merged.items.length;
-          const nextCount = Math.min(merged.items.length, this.space.items.length + this.spaceBatchSize());
-          this.space.items = merged.items.slice(0, nextCount);
+          this._spaceAllItems = full;
+          this.spaceAllCount = full.length;
+          const nextCount = Math.min(full.length, this.space.items.length + this.spaceBatchSize());
+          this.space.items = full.slice(0, nextCount);
         } else {
-          this.applySpaceItemsChunked('space', merged.items, myGen, '_spaceChunkTimer');
+          this.applySpaceItemsChunked('space', full, myGen, '_spaceChunkTimer');
         }
-        this.space.dynamicOffset = r.offset || '';
+        this.space.pn = r.pn;
+        this.space.total = r.total || this.space.total;
         this.space.noMore = r.noMore || (append && merged.added === 0);
         this.space.status = (append && merged.added === 0) ? '没有更多了' : '';
-        this._spaceCache.dynamic = {
-          items: merged.items,
-          dynamicOffset: this.space.dynamicOffset,
+        this._spaceCache[order] = {
+          items: full,
+          pn: this.space.pn,
+          total: this.space.total,
           noMore: this.space.noMore
         };
-        logWarn('[bili] space dynamic ok mid=' + mid + ' n=' + merged.items.length);
-        return;
+        logWarn('[bili] space videos ok mid=' + mid + ' order=' + order + ' pn=' + r.pn + ' n=' + full.length + ' total=' + r.total);
+      } catch (e) {
+        this.space.status = '加载异常：' + ((e && e.message) || String(e));
+        logWarn('[bili] space videos error mid=' + mid + ' order=' + order + ' ' + this.space.status);
+      } finally {
+        if (this._spaceLoadGen === myGen) {
+          this.space.loading = false;
+        }
       }
-      const r = await this.fetchSpaceVideosQueued(mid, pn, order, myGen, (s) => {
-        this.space.status = s;
-      });
-      if (this.gen !== myGen || (r && r.stale)) return;
-      this.space.loading = false;
-      if (!r || !r.ok) {
-        this.space.status = (r && r.message) || '加载失败';
-        logWarn('[bili] space videos fail mid=' + mid + ' order=' + order + ' pn=' + pn + ' ' + this.space.status);
-        return;
-      }
-      const prevAll = append ? (this._spaceAllItems || this.space.items) : [];
-      const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
-      const cut = trimToGridRows(merged.items, this.L.num.cols);
-      if (append) {
-        this._spaceAllItems = cut.items;
-        this.spaceAllCount = cut.items.length;
-        const nextCount = Math.min(cut.items.length, this.space.items.length + this.spaceBatchSize());
-        this.space.items = cut.items.slice(0, nextCount);
-      } else {
-        this.applySpaceItemsChunked('space', cut.items, myGen, '_spaceChunkTimer');
-      }
-      this.space.pn = r.pn;
-      this.space.total = r.total || this.space.total;
-      this.space.noMore = r.noMore || (append && merged.added === 0);
-      this.space.status = (append && merged.added === 0) ? '没有更多了' : '';
-      this._spaceCache[order] = {
-        items: cut.items,
-        pn: this.space.pn,
-        total: this.space.total,
-        noMore: this.space.noMore
-      };
-      logWarn('[bili] space videos ok mid=' + mid + ' order=' + order + ' pn=' + r.pn + ' n=' + cut.items.length + ' total=' + r.total);
     },
     setSpaceOrder(order) {
       if (this.mode !== 'space' || !(this.space.mid > 0)) return;
@@ -9530,7 +9588,10 @@ export default {
       this.loadSpaceVideos(this.space.mid, 1, order, myGen, false);
     },
     refreshSpace() {
-      if (this.mode !== 'space' || !(this.space.mid > 0) || this.space.loading) return;
+      if (this.mode !== 'space' || !(this.space.mid > 0)) return;
+      const now = Date.now();
+      if (now - (this._spaceRefreshAt || 0) < 300) return;
+      this._spaceRefreshAt = now;
       const myGen = ++this.gen;
       if (this._spaceCache) delete this._spaceCache[this.space.order];
       this._spaceAllItems = [];
@@ -9591,6 +9652,10 @@ export default {
     },
     onPlayFromSpace(it) {
       if (!it || !it.bvid) return;
+      if (this.space && this.space.loading) {
+        this.space.loading = false;
+        if (this.space.status === '加载中…' || this.space.status === '加载更多…') this.space.status = '';
+      }
       this.onPlayItem(Object.assign({}, it, { fromSpace: true }));
     },
     onBackSpace() {
@@ -9907,24 +9972,24 @@ export default {
           }
           const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
           const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
-          const cut = trimToGridRows(merged.items, this.L.num.cols);
+          const full = merged.items;
           if (append) {
-            this._mySpaceAllItems = cut.items;
-            this.mySpaceAllCount = cut.items.length;
-            const nextCount = Math.min(cut.items.length, this.mySpace.items.length + this.spaceBatchSize());
-            this.mySpace.items = cut.items.slice(0, nextCount);
+            this._mySpaceAllItems = full;
+            this.mySpaceAllCount = full.length;
+            const nextCount = Math.min(full.length, this.mySpace.items.length + this.spaceBatchSize());
+            this.mySpace.items = full.slice(0, nextCount);
           } else {
-            this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
+            this.applySpaceItemsChunked('mySpace', full, myGen, '_mySpaceChunkTimer');
           }
           this.mySpace.historyCursor = r.cursor;
           this.mySpace.noMore = r.noMore || (append && merged.added === 0);
           this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
           this._mySpaceCache.history = {
-            items: cut.items,
+            items: full,
             historyCursor: r.cursor,
             noMore: this.mySpace.noMore
           };
-          logWarn('[bili] cloud history ok n=' + cut.items.length);
+          logWarn('[bili] cloud history ok n=' + full.length);
           return;
         }
         const pn = append ? (this.mySpace.pn + 1) : 1;
@@ -9942,26 +10007,26 @@ export default {
         }
         const prevAll = append ? (this._mySpaceAllItems || this.mySpace.items) : [];
         const merged = append ? appendDeduped(prevAll, r.items) : { items: r.items, added: r.items.length };
-        const cut = trimToGridRows(merged.items, this.L.num.cols);
+        const full = merged.items;
         if (append) {
-          this._mySpaceAllItems = cut.items;
-          this.mySpaceAllCount = cut.items.length;
-          const nextCount = Math.min(cut.items.length, this.mySpace.items.length + this.spaceBatchSize());
-          this.mySpace.items = cut.items.slice(0, nextCount);
+          this._mySpaceAllItems = full;
+          this.mySpaceAllCount = full.length;
+          const nextCount = Math.min(full.length, this.mySpace.items.length + this.spaceBatchSize());
+          this.mySpace.items = full.slice(0, nextCount);
         } else {
-          this.applySpaceItemsChunked('mySpace', cut.items, myGen, '_mySpaceChunkTimer');
+          this.applySpaceItemsChunked('mySpace', full, myGen, '_mySpaceChunkTimer');
         }
         this.mySpace.pn = r.pn;
         this.mySpace.total = r.total || this.mySpace.total;
         this.mySpace.noMore = r.noMore || (append && merged.added === 0);
         this.mySpace.status = (append && merged.added === 0) ? '没有更多了' : '';
         this._mySpaceCache[order] = {
-          items: cut.items,
+          items: full,
           pn: this.mySpace.pn,
           total: this.mySpace.total,
           noMore: this.mySpace.noMore
         };
-        logWarn('[bili] mySpace videos ok order=' + order + ' pn=' + r.pn + ' n=' + cut.items.length);
+        logWarn('[bili] mySpace videos ok order=' + order + ' pn=' + r.pn + ' n=' + full.length);
       } catch (e) {
         this.mySpace.status = '加载异常：' + ((e && e.message) || String(e));
         logWarn('[bili] mySpace list error order=' + order + ' ' + this.mySpace.status);
