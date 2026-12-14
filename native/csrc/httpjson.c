@@ -26,6 +26,7 @@
 #include <quickjs/quickjs.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -914,34 +915,195 @@ static int dl_fetch_with_retry(struct dl_job *j, const char *url, const char *he
     return -1;
 }
 
-/* 固定 argv 的 fork + execl 调用 ffmpeg 无损合并音视频轨为 matroska，不经 shell。 */
-static int dl_mux_mkv(struct dl_job *j, const char *vpath, const char *apath, const char *outpath) {
-    pid_t pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        execl("/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-              "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
-        execl("/usr/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-              "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
-        _exit(127);
-    }
+static void dl_drain_fd(int fd, char *buf, size_t cap, size_t *len) {
+    char tmp[128];
+    if (fd < 0 || !buf || cap < 2 || !len) return;
     for (;;) {
-        int st = 0;
-        pid_t r = waitpid(pid, &st, WNOHANG);
-        if (r == pid) {
-            return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+        ssize_t n = read(fd, tmp, sizeof(tmp));
+        if (n > 0) {
+            size_t avail = (cap - 1 > *len) ? (cap - 1 - *len) : 0;
+            size_t copy = ((size_t)n < avail) ? (size_t)n : avail;
+            if (copy > 0) {
+                memcpy(buf + *len, tmp, copy);
+                *len += copy;
+                buf[*len] = '\0';
+            }
+        } else {
+            break;
         }
-        if (r < 0) return -1;
+    }
+}
+
+static int dl_pid_alive(pid_t pid) {
+    char path[64];
+    if (pid <= 0) return 0;
+    snprintf(path, sizeof(path), "/proc/%d", (int)pid);
+    return access(path, F_OK) == 0;
+}
+
+/* 固定 argv 调用 ffmpeg 无损合并音视频轨为 matroska，不经 shell。
+ * 宿主 miniapp 常置 SIGCHLD=SIG_IGN（内核自动回收子进程，waitpid 会返 ECHILD），
+ * 因此用子进程恢复 SIG_DFL 再 Wait grandchild，通过匿名管道回传真实退出码与 stderr。 */
+static int dl_mux_mkv(struct dl_job *j, const char *vpath, const char *apath,
+                      const char *outpath, char *errOut, size_t errCap) {
+    int stPipe[2] = { -1, -1 };
+    int errPipe[2] = { -1, -1 };
+    pid_t pid;
+    int code = -1;
+    size_t got = 0;
+    char codeBuf[sizeof(int)];
+    char errBuf[192];
+    size_t errLen = 0;
+    struct stat outSt;
+
+    if (errOut && errCap > 0) errOut[0] = '\0';
+    errBuf[0] = '\0';
+
+    if (pipe(stPipe) != 0) {
+        if (errOut) snprintf(errOut, errCap, "ffmpeg mux pipe failed: errno=%d", errno);
+        return -1;
+    }
+    if (pipe(errPipe) != 0) {
+        close(stPipe[0]);
+        close(stPipe[1]);
+        if (errOut) snprintf(errOut, errCap, "ffmpeg mux errpipe failed: errno=%d", errno);
+        return -1;
+    }
+    fcntl(stPipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(stPipe[1], F_SETFD, FD_CLOEXEC);
+    fcntl(errPipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(errPipe[1], F_SETFD, FD_CLOEXEC);
+
+    pid = fork();
+    if (pid < 0) {
+        close(stPipe[0]); close(stPipe[1]);
+        close(errPipe[0]); close(errPipe[1]);
+        if (errOut) snprintf(errOut, errCap, "ffmpeg fork failed: errno=%d", errno);
+        return -1;
+    }
+    if (pid == 0) {
+        pid_t gc;
+        int gst = 0;
+        int rc = 1;
+        setpgid(0, 0);
+        signal(SIGCHLD, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
+        close(stPipe[0]);
+        close(errPipe[0]);
+
+        gc = fork();
+        if (gc < 0) {
+            rc = 126;
+            (void)!write(stPipe[1], &rc, sizeof(rc));
+            _exit(126);
+        }
+        if (gc == 0) {
+            int nullFd = open("/dev/null", O_RDWR);
+            close(stPipe[1]);
+            if (nullFd >= 0) {
+                dup2(nullFd, STDIN_FILENO);
+                dup2(nullFd, STDOUT_FILENO);
+                if (nullFd > STDERR_FILENO) close(nullFd);
+            }
+            dup2(errPipe[1], STDERR_FILENO);
+            if (errPipe[1] > STDERR_FILENO) close(errPipe[1]);
+
+            execl("/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                  "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
+            execl("/usr/bin/ffmpeg", "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                  "-i", vpath, "-i", apath, "-c", "copy", "-f", "matroska", outpath, (char *)NULL);
+            (void)!write(STDERR_FILENO, "exec ffmpeg failed", 18);
+            _exit(127);
+        }
+
+        close(errPipe[1]);
+        while (waitpid(gc, &gst, 0) < 0 && errno == EINTR) {}
+        if (WIFEXITED(gst)) rc = WEXITSTATUS(gst);
+        else if (WIFSIGNALED(gst)) rc = 128 + WTERMSIG(gst);
+        else rc = 1;
+        (void)!write(stPipe[1], &rc, sizeof(rc));
+        close(stPipe[1]);
+        _exit(0);
+    }
+
+    (void)setpgid(pid, pid);
+    close(stPipe[1]);
+    close(errPipe[1]);
+    fcntl(stPipe[0], F_SETFL, O_NONBLOCK);
+    fcntl(errPipe[0], F_SETFL, O_NONBLOCK);
+
+    for (;;) {
+        int cancel;
+        int st = 0;
+        pid_t w;
+        ssize_t n;
+
+        dl_drain_fd(errPipe[0], errBuf, sizeof(errBuf), &errLen);
+
+        n = read(stPipe[0], codeBuf + got, sizeof(codeBuf) - got);
+        if (n > 0) {
+            got += (size_t)n;
+            if (got == sizeof(codeBuf)) {
+                memcpy(&code, codeBuf, sizeof(code));
+                break;
+            }
+        } else if (n == 0) {
+            /* 写端关闭且没读满退出码：wrapper 异常退出 */
+            break;
+        } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            break;
+        }
+
+        w = waitpid(pid, &st, WNOHANG);
+        if (w == pid || (w < 0 && errno == ECHILD && !dl_pid_alive(pid))) {
+            /* wrapper 已结束，再读一次管子把余下字节与退出码收净 */
+            dl_drain_fd(errPipe[0], errBuf, sizeof(errBuf), &errLen);
+            n = read(stPipe[0], codeBuf + got, sizeof(codeBuf) - got);
+            if (n > 0) got += (size_t)n;
+            if (got == sizeof(codeBuf)) memcpy(&code, codeBuf, sizeof(code));
+            break;
+        }
+
         pthread_mutex_lock(&g_dl_mu);
-        int cancel = j->cancelled;
+        cancel = j->cancelled;
         pthread_mutex_unlock(&g_dl_mu);
         if (cancel) {
+            kill(-pid, SIGKILL);
             kill(pid, SIGKILL);
-            waitpid(pid, &st, 0);
+            for (int k = 0; k < 10; k++) {
+                if (waitpid(pid, &st, WNOHANG) == pid || !dl_pid_alive(pid)) break;
+                usleep(20000);
+            }
+            close(stPipe[0]);
+            close(errPipe[0]);
+            if (errOut) snprintf(errOut, errCap, "cancelled");
             return -1;
         }
         usleep(50000);
     }
+
+    dl_drain_fd(errPipe[0], errBuf, sizeof(errBuf), &errLen);
+    close(stPipe[0]);
+    close(errPipe[0]);
+    {
+        int st = 0;
+        (void)waitpid(pid, &st, WNOHANG);
+    }
+
+    while (errLen > 0 && (errBuf[errLen - 1] == '\n' || errBuf[errLen - 1] == '\r' || errBuf[errLen - 1] == ' ')) {
+        errBuf[--errLen] = '\0';
+    }
+    if (code == 0 && stat(outpath, &outSt) == 0 && outSt.st_size > 0) {
+        return 0;
+    }
+    if (errOut && errCap > 0) {
+        if (errBuf[0]) {
+            snprintf(errOut, errCap, "ffmpeg mux failed(rc=%d): %s", code, errBuf);
+        } else {
+            snprintf(errOut, errCap, "ffmpeg mux failed(rc=%d)", code);
+        }
+    }
+    return -1;
 }
 
 static void *dl_worker_thread(void *arg) {
@@ -996,11 +1158,11 @@ static void *dl_worker_thread(void *arg) {
         }
         pthread_mutex_unlock(&g_dl_mu);
 
-        if (dl_mux_mkv(j, vpart, apart, tmpout) != 0) {
+        if (dl_mux_mkv(j, vpart, apart, tmpout, err, sizeof(err)) != 0) {
             unlink(vpart);
             unlink(apart);
             unlink(tmpout);
-            dl_set_error(j, "ffmpeg mux failed");
+            dl_set_error(j, err[0] ? err : "ffmpeg mux failed");
             return NULL;
         }
         unlink(vpart);

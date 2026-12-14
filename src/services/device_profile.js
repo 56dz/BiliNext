@@ -519,27 +519,42 @@ async function readOverride() {
   }
 }
 
-// 幂等预热：created() 里调一次，播放热路径再 await 也只是拿同一个 Promise。
-export function ensureProfile() {
-  if (!loading) {
-    loading = (async () => {
-      const ov = await readOverride();
-      const env = readFalconEnv();
-      const envModel = env && typeof env.model === 'string' ? env.model.trim() : '';
-      let targetEnv = env;
-      if ((!envModel || /^haas\s*ui$/i.test(envModel)) && !(ov && ov.name)) {
-        try {
-          const hw = await getHardwareInfo();
-          const hwModel = hw && (hw.hardwareModel || hw.boardModel || hw.osBuild);
-          if (hwModel) {
-            targetEnv = Object.assign({}, env || { width: 0, height: 0, platform: '' }, { model: hwModel });
-          }
-        } catch (e) { /* 忽略原生硬件探测异常 */ }
+export function isKnownModelText(text) {
+  const m = typeof text === 'string' ? text.trim() : '';
+  if (!m) return false;
+  return /(?:YDP)?X7|YDPY01|Y01|Orange|YDPY02|RK3562_Y02|Y02|YDPP5|\bP5\b|Almond|YDPX6|X6\s*Pro|\bX6\b|Melon/i.test(m);
+}
+
+async function resolveProfileInternal(opts) {
+  const o = opts || {};
+  const ov = o.override !== undefined ? (o.override || {}) : await readOverride();
+  const env = o.env !== undefined ? o.env : readFalconEnv();
+  const hwLoader = typeof o.getHardwareInfo === 'function' ? o.getHardwareInfo : getHardwareInfo;
+  const envModel = env && typeof env.model === 'string' ? env.model.trim() : '';
+  let targetEnv = env;
+  if (!isKnownModelText(envModel) && !(ov && ov.name)) {
+    try {
+      const hw = await hwLoader();
+      const hwModel = [hw && hw.hardwareModel, hw && hw.boardModel, hw && hw.osBuild]
+        .filter((x) => typeof x === 'string' && x.trim())
+        .join(' ');
+      if (hwModel) {
+        targetEnv = Object.assign({}, env || { width: 0, height: 0, platform: '' }, { model: hwModel });
       }
-      cached = buildProfile({ env: targetEnv, override: ov });
+    } catch (e) { /* 忽略原生硬件探测异常 */ }
+  }
+  return buildProfile({ env: targetEnv, override: ov });
+}
+
+// 幂等预热：created() 里调一次，播放热路径再 await 也只是拿同一个 Promise。
+export function ensureProfile(opts) {
+  if (opts) return resolveProfileInternal(opts);
+  if (!loading) {
+    loading = resolveProfileInternal().then((p) => {
+      cached = p;
       logWarn('[device] ' + describeProfile(cached));
       return cached;
-    })().catch((e) => {
+    }).catch((e) => {
       cached = buildProfile({});
       logWarn('[device] profile 读取失败，回退 X6 Pro 默认: ' + (e && e.message));
       return cached;

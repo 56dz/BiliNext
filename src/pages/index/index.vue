@@ -10626,7 +10626,7 @@ export default {
           nativeLogText = '';
         }
         const env = readFalconEnv();
-        const pf = buildProfile({ env: env });
+        const pf = await ensureProfile().catch(() => buildProfile({ env: env }));
         const meta = {
           appVersion: APP_VERSION,
           model: env && env.model ? env.model : '',

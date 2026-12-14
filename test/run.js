@@ -8456,6 +8456,57 @@ async function main() {
     assert.ok(lessSrc.includes('.nx-user-list {') && lessSrc.includes('.nx-user-card {') && lessSrc.includes('.nx-user-ava {'), 'base.less 必须定义用户搜索卡片样式');
   });
 
+  await test('issues #6/#8: DASH 缓存 mux 免疫 SIGCHLD=SIG_IGN + X7 IoT Miniapp 原生识别与平面对切防崩溃', async () => {
+    const dp = await import('../src/services/device_profile.js');
+    const fbMod = await import('../src/services/feedback.js');
+
+    // Issue #8: X7 上 $falcon.env.deviceModel 返回 "IoT Miniapp" 时必须回查原生 hwinfo 识别为 x7
+    assert.strictEqual(dp.isKnownModelText('IoT Miniapp'), false);
+    assert.strictEqual(dp.isKnownModelText('HaaS UI'), false);
+    assert.strictEqual(dp.isKnownModelText('YDPX7'), true);
+
+    const x7FromHw = await dp.ensureProfile({
+      env: { width: 960, height: 266, model: 'IoT Miniapp' },
+      override: {},
+      getHardwareInfo: async () => ({
+        ok: true,
+        hardwareModel: 'X7',
+        boardModel: 'Rockchip RK3562 ORANGE LP4 V10 Board',
+        osBuild: '5.10 - rk3562_linux_orange_defconfig'
+      })
+    });
+    assert.strictEqual(x7FromHw.name, 'x7', 'IoT Miniapp 结合 ORANGE 主板须识别为 x7');
+    assert.strictEqual(x7FromHw.planeId, -1, 'x7 必须使用 planeId=-1 避免 plane-id=76 冲突');
+    assert.strictEqual(x7FromHw.swScale, 2);
+
+    const x7pFromHw = await dp.ensureProfile({
+      env: { width: 936, height: 280, model: 'IoT Miniapp' },
+      override: {},
+      getHardwareInfo: async () => ({
+        ok: true,
+        hardwareModel: '',
+        boardModel: 'Rockchip RK3562 Y02-1 LP4 V10 Board',
+        osBuild: '5.10 - rk3562_linux_y02-1_defconfig'
+      })
+    });
+    assert.strictEqual(x7pFromHw.name, 'x7p');
+    assert.strictEqual(x7pFromHw.planeId, -1);
+
+    assert.strictEqual(fbMod.mapProfileToDeviceLabel('x6p', 'IoT Miniapp'), 'X6 Pro');
+    assert.strictEqual(fbMod.mapProfileToDeviceLabel('x6p', 'IoT Miniapp', { boardModel: 'Rockchip RK3562 ORANGE LP4 V10 Board' }), 'X7');
+
+    // Issue #6: httpjson.c dl_mux_mkv 必须在宿主 SIGCHLD=SIG_IGN 下通过子进程恢复 SIG_DFL 并用管道回收退出码
+    const httpc = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'httpjson.c'), 'utf8');
+    assert.ok(httpc.includes('signal(SIGCHLD, SIG_DFL)') && httpc.includes('ECHILD') && httpc.includes('dl_pid_alive'),
+      'dl_mux_mkv 必须免疫宿主 SIGCHLD=SIG_IGN 并通过管道获取真实 ffmpeg 退出码');
+
+    // Issue #8: session.c 必须对 pad-added 与 teardown_pipeline_ex 互斥防 UAF，且 KMS plane 错误优先切自选平面
+    const sessc = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'session', 'session.c'), 'utf8');
+    assert.ok(sessc.includes('g_pad_mu') && sessc.includes('g_pad_closing') && sessc.includes('on_pad_added_locked'),
+      'session.c 必须护住 on_pad_added 与 teardown_pipeline_ex 并发防崩溃');
+    assert.ok(sessc.includes('is_plane_bus_error'), 'session.c open_fail_or_retry 须对 KMS 平面错误优先切换 auto plane');
+  });
+
 }
 
 main().then(

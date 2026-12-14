@@ -86,7 +86,7 @@ export function mapProfileToDeviceLabel(profileKey, rawModel, hwInfo) {
   if (k === 'x7') return 'X7';
   if (k === 'p5') return 'P5';
   const m = typeof rawModel === 'string' ? rawModel.trim() : '';
-  return m && !/^haas\s*ui$/i.test(m) ? m : 'X6 Pro';
+  return m && !/^(?:haas\s*ui|iot\s*miniapp)$/i.test(m) ? m : 'X6 Pro';
 }
 
 export function sanitizeLogText(text) {

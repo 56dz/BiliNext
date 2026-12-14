@@ -637,6 +637,10 @@ static pthread_mutex_t g_start_mu = PTHREAD_MUTEX_INITIALIZER;
  * 静态初始化：避免 init/destroy 生命周期与 detach 路径互相打架。
  */
 static pthread_cond_t g_done_cv = PTHREAD_COND_INITIALIZER;
+/* teardown 与 demuxer 流线程的 pad-added 回调同步锁：先置 closing=1 并 set_state(NULL)，
+ * 再以 pad_mu 为栅栏等在途 on_pad_added 彻底退出后才 unref pipe / free req，防止 UAF 崩溃。 */
+static pthread_mutex_t g_pad_mu = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic int g_pad_closing = 0;
 
 /* ============================ 工具 ============================ */
 
@@ -2051,7 +2055,7 @@ static void video_post_rate_desc(char *out, size_t cap) {
              method, tw, th, PB2_PANEL_RATE);
 }
 
-static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
+static void on_pad_added_locked(GstElement *el, GstPad *pad, void *data) {
     char capsbuf[128];
     const char *cn;
     GstElement *bin = NULL;
@@ -2584,6 +2588,15 @@ static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
                  g_w.adev[0] ? g_w.adev : "(default speaker)", g_w.vol_pct);
     }
     gst_object_unref(sink);
+}
+
+static void on_pad_added(GstElement *el, GstPad *pad, void *data) {
+    pthread_mutex_lock(&g_pad_mu);
+    if (!atomic_load_explicit(&g_pad_closing, memory_order_acquire) &&
+        g_w.pipe && g_w.pipeline_alive) {
+        on_pad_added_locked(el, pad, data);
+    }
+    pthread_mutex_unlock(&g_pad_mu);
 }
 
 /* ============================ 音量（应用级） ============================ */
@@ -3622,6 +3635,9 @@ static void attach_probes(void) {
 /* ============================ 管线生命周期 ============================ */
 
 static void teardown_pipeline_ex(int close_src) {
+    int had_pipe = (g_w.pipe != NULL);
+    /* 先通知 pad-added 停止新分支接入，再切 NULL 解除流线程阻塞 */
+    atomic_store_explicit(&g_pad_closing, 1, memory_order_release);
     /*
      * 先拆管线再关媒体源。顺序很重要：
      * FIFO 的读端（filesrc）在 set_state(NULL) 时关闭，如果这时 ffmpeg 还活着，
@@ -3690,6 +3706,9 @@ static void teardown_pipeline_ex(int close_src) {
                          (int)cur, (int)pend, pb2_now_ms() - tw0);
             }
         }
+        /* 栅栏：等任何在途的 pad-added 回调退出后再销毁管线，避免流线程悬空解引用 */
+        pthread_mutex_lock(&g_pad_mu);
+        pthread_mutex_unlock(&g_pad_mu);
         gst_object_unref(g_w.pipe);
         g_w.pipe = NULL;
         /*
@@ -3814,7 +3833,7 @@ static void teardown_pipeline_ex(int close_src) {
      * 真机实测：kmssink 申请不到 plane 时**不重试**，所以新管线必须在
      * 旧 plane 真正回到 free 列表之后才能建。120ms 覆盖 1~2 个 vblank。
      */
-    pb2_sleep_ms(120);
+    if (had_pipe) pb2_sleep_ms(120);
     g_w.vol_applied = -1;
     g_w.vbranch = 0;
     g_w.abranch = 0;
@@ -3993,6 +4012,7 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
      */
     g_w.is_live = is_live_request(req);
     g_w.direct_http = 0;
+    atomic_store_explicit(&g_pad_closing, 0, memory_order_release);
     if (g_w.is_live) {
         int has_flv = has_gst_factory("flvdemux");
         int is_flv = url_ends_flv(req->input);
@@ -4369,7 +4389,32 @@ static int is_audio_bus_error(const char *msg) {
  * 自己：它开头会 pb2_open_req_free(g_w.req)，而 g_w.req 正是这里要复用的
  * 请求对象，递归第一句就 use-after-free。
  */
+/* 这条 bus 错误是不是「KMS 显示平面不可用」类？ */
+static int is_plane_bus_error(const char *msg) {
+    char low[256];
+    size_t i;
+    if (!msg) return 0;
+    for (i = 0; i + 1 < sizeof(low) && msg[i]; i++) {
+        char c = msg[i];
+        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    low[i] = '\0';
+    return (strstr(low, "plane") != NULL || strstr(low, "crtc") != NULL ||
+            strstr(low, "kms") != NULL);
+}
+
 static int open_fail_or_retry(const char *why) {
+    if (!g_w.plane_fallback_done && g_w.kms_plane_id > 0 && is_plane_bus_error(why)) {
+        g_w.plane_fallback_done = 1;
+        g_w.want_plane_retry = 1;
+        pb2_logf("OPEN fail (%s) with plane-id=%d -> retry once with auto plane + videoscale",
+                 why, g_w.kms_plane_id);
+        pb2_stats_patch_error(&g_w.stats, PB2_E_NONE, "");
+        pb2_stats_patch_state(&g_w.stats, PB2_STATE_OPENING);
+        teardown_pipeline();
+        g_w.frame_epoch_ms = 0;
+        return 1; /* 已安排自动平面重试 */
+    }
     if (g_w.direct_http && !g_w.no_direct_http && !is_audio_bus_error(why)) {
         pb2_logf("direct_http: failed (%s) -> fallback to ffmpeg", why ? why : "unknown");
         g_w.no_direct_http = 1;
