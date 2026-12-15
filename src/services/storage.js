@@ -63,25 +63,43 @@ function withTimeout(p, ms) {
   });
 }
 
-async function rawGet(key) {
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function rawGetState(key) {
+  const mem = typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
   const pair = getSetPair(key);
-  if (!pair) return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
-  try {
-    const r = await withTimeout(pair.get(), 5000);
-    if (r && r.__timeout) {
-      logWarn('[storage] get 超时: ' + key);
-      return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
+  if (!pair) return { ok: true, reason: '', value: mem };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await withTimeout(pair.get(), 5000);
+      if (r && r.__timeout) {
+        logWarn('[storage] get 超时: ' + key);
+        return { ok: !!mem, reason: 'timeout', value: mem };
+      }
+      const v = normalizeStoredValue(r);
+      if (v) {
+        // 读到的值必须同步进内存缓存，否则后续读取会拿到空值并反过来覆盖存储
+        MEMORY[key] = v;
+        return { ok: true, reason: '', value: v };
+      }
+      return { ok: true, reason: '', value: mem };
+    } catch (e) {
+      logWarn('[storage] get 异常(' + attempt + '): ' + key + ' ' + ((e && e.message) || e));
+      if (attempt === 0) {
+        await sleepMs(150);
+        continue;
+      }
+      return { ok: !!mem, reason: 'error', value: mem };
     }
-    const v = normalizeStoredValue(r);
-    if (v) {
-      // 读到的值必须同步进内存缓存，否则后续读取会拿到空值并反过来覆盖存储
-      MEMORY[key] = v;
-      return v;
-    }
-    return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
-  } catch (e) {
-    return typeof MEMORY[key] === 'string' ? MEMORY[key] : '';
   }
+  return { ok: !!mem, reason: 'error', value: mem };
+}
+
+async function rawGet(key) {
+  const st = await rawGetState(key);
+  return st.value;
 }
 
 let writeChain = Promise.resolve();
@@ -214,8 +232,34 @@ export function normalizeSession(raw) {
   };
 }
 
+export async function loadSessionWithStatus() {
+  const st = await rawGetState(KEYS.session);
+  if (!st.value) {
+    return {
+      ok: st.ok,
+      reason: st.reason || '',
+      session: normalizeSession(null)
+    };
+  }
+  try {
+    return {
+      ok: true,
+      reason: '',
+      session: normalizeSession(JSON.parse(st.value))
+    };
+  } catch (e) {
+    logWarn('[storage] JSON 损坏: ' + KEYS.session);
+    return {
+      ok: false,
+      reason: 'corrupt',
+      session: normalizeSession(null)
+    };
+  }
+}
+
 export async function loadSession() {
-  return normalizeSession(await getJson(KEYS.session, null));
+  const res = await loadSessionWithStatus();
+  return res.session;
 }
 
 export function saveSession(session) {

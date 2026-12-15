@@ -103,7 +103,7 @@
  * 下一次 open 必须等它真的退出才能 memset(&g_w) —— 否则新会话把结构体清零、
  * 旧线程还在读写同一个地址，是纯内存竞争。这里给它一个有界的重开等待。
  */
-#define PB2_REOPEN_WAIT_MS 1500
+#define PB2_REOPEN_WAIT_MS 5500
 /* OPEN 之后平面需要一点时间才上屏，这期间丢失不算异常（P0-2） */
 #define PB2_PLANE_GRACE_MS 2000
 /* 连续丢失达到这个次数且屏幕亮着才报异常（P0-2） */
@@ -3833,7 +3833,16 @@ static void teardown_pipeline_ex(int close_src) {
      * 真机实测：kmssink 申请不到 plane 时**不重试**，所以新管线必须在
      * 旧 plane 真正回到 free 列表之后才能建。120ms 覆盖 1~2 个 vblank。
      */
-    if (had_pipe) pb2_sleep_ms(120);
+    if (had_pipe) {
+        pb2_sleep_ms(120);
+        if (!g_w.use_wayland && g_w.kms_plane_id > 0) {
+            /* Wait up to 300ms more if DRM summary still reports the fixed plane active. */
+            long long pw0 = pb2_now_ms();
+            while (pb2_plane_query() == 1 && pb2_now_ms() - pw0 < 300) {
+                pb2_sleep_ms(20);
+            }
+        }
+    }
     g_w.vol_applied = -1;
     g_w.vbranch = 0;
     g_w.abranch = 0;
@@ -7369,13 +7378,16 @@ int pb2_session_shutdown(void) {
     int joined = 0;
     int detached = 0;
 
-    if (!atomic_load_explicit(&g_started, memory_order_acquire)) return 0;
+    pthread_mutex_lock(&g_start_mu);
+    if (!atomic_load_explicit(&g_started, memory_order_acquire)) {
+        pthread_mutex_unlock(&g_start_mu);
+        return 0;
+    }
 
     /* 先让 worker 自己看到 quit 标志，它会走正常的收尾路径 */
     pb2_cmdq_quit(&g_w.q);
     atomic_store_explicit(&g_started, 0, memory_order_release);
 
-    pthread_mutex_lock(&g_start_mu);
     if (g_w.th_started && !g_w.worker_detached) {
         struct timespec ts;
         long long deadline = pb2_now_ms() + PB2_SHUTDOWN_WAIT_MS;
@@ -7424,7 +7436,6 @@ int pb2_session_shutdown(void) {
             detached = 1;
         }
     }
-    pthread_mutex_unlock(&g_start_mu);
 
     /*
      * 只有确认 worker 真的退出（joined）才能销毁命令队列的 mutex/cond。
@@ -7436,6 +7447,7 @@ int pb2_session_shutdown(void) {
     if (!detached) {
         pb2_cmdq_destroy(&g_w.q);
     }
+    pthread_mutex_unlock(&g_start_mu);
     pb2_logf("session shutdown done (joined=%d detached=%d wait=%dms)",
              joined, detached, PB2_SHUTDOWN_WAIT_MS);
     return 0;

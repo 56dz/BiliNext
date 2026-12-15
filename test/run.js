@@ -8507,6 +8507,172 @@ async function main() {
     assert.ok(sessc.includes('is_plane_bus_error'), 'session.c open_fail_or_retry 须对 KMS 平面错误优先切换 auto plane');
   });
 
+  test('issues #10/#11: 下载进度忽略302重定向并仅计实际写入 + X6 Pro 竖屏切换互斥与 videoscale 防崩溃', async () => {
+    // Issue #10: httpjson.c dl_progress_cb 必须校验 CURLINFO_RESPONSE_CODE 为 200/206 且 pc->written > 0
+    const httpc = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'httpjson.c'), 'utf8');
+    assert.ok(
+      httpc.includes('CURLINFO_RESPONSE_CODE') &&
+      httpc.includes('respCode != 200 && respCode != 206') &&
+      httpc.includes('pc->written <= 0'),
+      'dl_progress_cb 必须忽略 3xx 重定向与未写正文阶段的 Content-Length，防止进度条立刻跳到 98%'
+    );
+    assert.ok(
+      httpc.includes('dltotal >= (double)pc->written'),
+      'dl_progress_cb 必须以 pc->written 校验 dltotal，避免重定向残留长度算成 100%'
+    );
+
+    // Issue #11 (native): PB2_REOPEN_WAIT_MS 覆盖 teardown 超时，shutdown 受 g_start_mu 保护，teardown 轮询平面释放
+    const sessc = fsx.readFileSync(pathx.join(__dirname, '..', 'native', 'csrc', 'session', 'session.c'), 'utf8');
+    assert.ok(sessc.includes('#define PB2_REOPEN_WAIT_MS 5500'), 'PB2_REOPEN_WAIT_MS 必须覆盖 teardown 3s+2s 状态转换');
+    assert.ok(sessc.includes('pb2_plane_query() == 1'), 'teardown_pipeline_ex 必须确认 KMS plane 已回收再返回');
+
+    // Issue #11 (JS play_session): X6 Pro 自动竖屏起播切 swScale=2，横屏维持 swScale=0；reopenSession 在 close 后检查取消
+    const psMod = await import('../src/services/play_session.js');
+    const dpMod = await import('../src/services/device_profile.js');
+    const pX6 = dpMod.buildProfile({ name: 'x6p' });
+    const opened = [];
+    const ctxX6 = {
+      profile: pX6,
+      videoSettings: Object.assign({}, vsMod.DEFAULT_VIDEO_SETTINGS, { autoRotatePortrait: true }),
+      player: {
+        openSession: async (args) => {
+          opened.push(args);
+          return { ok: true, outWidth: args.rect.width, outHeight: args.rect.height, fps: 30, audioRate: 48000 };
+        }
+      }
+    };
+    const rPt = await psMod.openVideo(ctxX6, {
+      bvid: 'BV1x6pt',
+      cid: 201,
+      title: 'X6P竖屏',
+      width: 1080,
+      height: 1920,
+      durationMs: 60000,
+      localPath: '/userdisk/BiliNextCache/BV1x6pt_201.mkv'
+    });
+    assert.strictEqual(rPt.ok, true);
+    assert.strictEqual(opened[0].transpose, 0);
+    assert.strictEqual(opened[0].swScale, 2, 'X6 Pro 竖屏必须开启 swScale=2 避免小窗 7x+ 硬件缩放压力');
+
+    const rLs = await psMod.openVideo(ctxX6, {
+      bvid: 'BV1x6ls',
+      cid: 202,
+      title: 'X6P横屏',
+      width: 1920,
+      height: 1080,
+      durationMs: 60000,
+      localPath: '/userdisk/BiliNextCache/BV1x6ls_202.mkv'
+    });
+    assert.strictEqual(rLs.ok, true);
+    assert.strictEqual(opened[1].transpose, 2);
+    assert.strictEqual(opened[1].swScale, 0, 'X6 Pro 横屏必须保持 swScale=0 硬件缩放');
+
+    let reopenOpened = false;
+    let cancelNow = false;
+    const cancelCtx = {
+      cancelled: () => cancelNow,
+      player: {
+        stop: async () => { cancelNow = true; },
+        release: async () => {},
+        openSession: async () => { reopenOpened = true; return { ok: true }; }
+      }
+    };
+    const rCancel = await psMod.reopenSession(cancelCtx, { openArgs: opened[1] }, 1000, opened[0].rect, { transpose: 0, swScale: 2 });
+    assert.strictEqual(rCancel.ok, false);
+    assert.strictEqual(rCancel.stage, 'cancel');
+    assert.strictEqual(reopenOpened, false, 'reopenSession 在 closeSession 期间被取消时不得再调用 openSession');
+
+    // Issue #11 (UI): onTogglePortraitMode 须有并发重入锁、先 stopPoll + state='loading' + closeSession 再切竖屏 DOM 与重开
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    const togIdx = vueSrc.indexOf('async onTogglePortraitMode()');
+    assert.ok(togIdx > 0, '必须存在 onTogglePortraitMode');
+    const togSeg = vueSrc.slice(togIdx, togIdx + 2200);
+    assert.ok(togSeg.includes('_portraitSwitching'), 'onTogglePortraitMode 必须有 _portraitSwitching 互斥锁防双 @click 重入');
+    assert.ok(
+      togSeg.indexOf('this.stopPoll()') < togSeg.indexOf('await closeSession(') &&
+      togSeg.indexOf("this.play.state = 'loading'") < togSeg.indexOf('await closeSession(') &&
+      togSeg.indexOf('await closeSession(') < togSeg.indexOf('this.play.session = nextSession') &&
+      togSeg.indexOf('this.play.session = nextSession') < togSeg.indexOf('await reopenSession('),
+      'onTogglePortraitMode 必须先停轮询并置 holeVisible=false、关停旧 KMS 会话，再切换竖屏布局并重开'
+    );
+    assert.ok(httpc.includes('respCode >= 300 && respCode < 400'), 'dl_write_cb 必须过滤 3xx 重定向响应体防止写入损坏文件');
+  });
+
+  test('session persistence: 读取异常/诊断更新/登录补档均不得抹掉已保存的登录态', async () => {
+    const stMod = await import('../src/services/storage.js');
+    const prevFalcon = globalThis.$falcon;
+    try {
+      // 1) 模拟全新启动但 getStorage 抛错（无内存缓存）：loadSessionWithStatus 须返回 ok=false，阻止覆盖磁盘登录态
+      globalThis.$falcon = {
+        jsapi: {
+          storage: {
+            getStorage: async () => { throw new Error('ipc busy'); },
+            setStorage: async () => {}
+          }
+        }
+      };
+      const rErr = await stMod.loadSessionWithStatus();
+      assert.strictEqual(rErr.ok, false);
+      assert.strictEqual(rErr.reason, 'error');
+      assert.strictEqual(rErr.session.login, null);
+
+      // 2) 模拟损坏 JSON：ok=false, reason='corrupt'
+      globalThis.$falcon = {
+        jsapi: {
+          storage: {
+            getStorage: async () => ({ data: '{broken-json' }),
+            setStorage: async () => {}
+          }
+        }
+      };
+      const rCorrupt = await stMod.loadSessionWithStatus();
+      assert.strictEqual(rCorrupt.ok, false);
+      assert.strictEqual(rCorrupt.reason, 'corrupt');
+
+      // 3) 模拟正常读到带 SESSDATA 的 session → 更新 MEMORY 后即使后续 getStorage 抛错也能从 MEMORY 救回
+      const savedPayload = JSON.stringify({
+        version: 2,
+        buvid3: 'b3-ok',
+        buvid4: 'b4-ok',
+        updatedAt: 100,
+        login: { SESSDATA: 'secret-sess', bili_jct: 'csrf', DedeUserID: '101', DedeUserID__ckMd5: 'm' }
+      });
+      globalThis.$falcon = {
+        jsapi: {
+          storage: {
+            getStorage: async () => ({ data: savedPayload }),
+            setStorage: async () => {}
+          }
+        }
+      };
+      const rOk = await stMod.loadSessionWithStatus();
+      assert.strictEqual(rOk.ok, true);
+      assert.strictEqual(rOk.session.login.SESSDATA, 'secret-sess');
+
+      globalThis.$falcon = {
+        jsapi: {
+          storage: {
+            getStorage: async () => { throw new Error('ipc transient'); },
+            setStorage: async () => {}
+          }
+        }
+      };
+      const rRescue = await stMod.loadSessionWithStatus();
+      assert.strictEqual(rRescue.ok, true, '有内存缓存有效 JSON 时应救回登录态');
+      assert.strictEqual(rRescue.session.login.SESSDATA, 'secret-sess');
+    } finally {
+      globalThis.$falcon = prevFalcon;
+    }
+
+    // 4) index.vue 与 diag.vue 源码护栏：读取异常时不回写 bvp_session；diag onSession 必须合并保留 login
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(vueSrc.includes('if (canPersistSession)') && vueSrc.includes('loadSessionWithStatus'),
+      'index.vue loadLocal 在 storage 读取异常时必须跳过 saveSession 避免覆写登录态');
+    const diagSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'diag', 'diag.vue'), 'utf8');
+    assert.ok(diagSrc.includes('Object.assign({}, activeSession') && diagSrc.includes('if (sessRes.ok) saveSession(merged)'),
+      'diag.vue onSession 必须合并 activeSession 保留 login，不得传 version:1 清空登录态');
+  });
+
 }
 
 main().then(

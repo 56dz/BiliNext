@@ -763,6 +763,7 @@ static void dl_set_error(struct dl_job *j, const char *msg) {
 
 struct dl_prog_ctx {
     struct dl_job *job;
+    CURL *curl;
     int basePct;
     int spanPct;
     long long written;
@@ -772,8 +773,15 @@ struct dl_prog_ctx {
 static size_t dl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
     struct dl_prog_ctx *pc = (struct dl_prog_ctx *)userdata;
     size_t n = size * nmemb;
+    long respCode = 0;
     size_t w;
     if (!pc || !pc->fp) return 0;
+    if (pc->curl) {
+        curl_easy_getinfo(pc->curl, CURLINFO_RESPONSE_CODE, &respCode);
+        if (respCode >= 300 && respCode < 400) {
+            return n;
+        }
+    }
     w = fwrite(ptr, 1, n, pc->fp);
     pc->written += (long long)w;
     return w;
@@ -782,20 +790,32 @@ static size_t dl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) 
 static int dl_progress_cb(void *clientp, double dltotal, double dlnow, double ultotal, double ulnow) {
     struct dl_prog_ctx *pc = (struct dl_prog_ctx *)clientp;
     struct dl_job *j;
+    long respCode = 0;
     int pct;
     (void)ultotal;
     (void)ulnow;
+    (void)dlnow;
     if (!pc || !pc->job) return 0;
     j = pc->job;
+
+    if (pc->curl) {
+        curl_easy_getinfo(pc->curl, CURLINFO_RESPONSE_CODE, &respCode);
+    }
 
     pthread_mutex_lock(&g_dl_mu);
     if (j->cancelled) {
         pthread_mutex_unlock(&g_dl_mu);
         return 1; /* 非 0 立即中止 curl_easy_perform */
     }
-    j->downloaded = (long long)(dlnow > 0 ? dlnow : (double)pc->written);
-    if (dltotal > 0) {
-        double ratio = dlnow / dltotal;
+    /* Ignore 3xx redirect bodies and header-only phases before real file bytes are written,
+     * otherwise a small 302 Content-Length (~140B) latches progress to 98%/82% immediately. */
+    if ((respCode != 200 && respCode != 206) || pc->written <= 0) {
+        pthread_mutex_unlock(&g_dl_mu);
+        return 0;
+    }
+    j->downloaded = pc->written;
+    if (dltotal > 0 && dltotal >= (double)pc->written) {
+        double ratio = (double)pc->written / dltotal;
         if (ratio < 0.0) ratio = 0.0;
         if (ratio > 1.0) ratio = 1.0;
         j->total = (long long)dltotal;
@@ -854,6 +874,7 @@ static int dl_fetch_one(struct dl_job *j, const char *url, const char *headersTe
     }
 
     curl_easy_setopt(h, CURLOPT_URL, url);
+    pc.curl = h;
     if (list) curl_easy_setopt(h, CURLOPT_HTTPHEADER, list);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, dl_write_cb);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &pc);

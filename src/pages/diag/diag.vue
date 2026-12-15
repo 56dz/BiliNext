@@ -138,7 +138,7 @@
 import { runProbe, STEPS } from '../../services/bili/probe.js';
 import { createClient, cookieFromSession, DEFAULT_UA, REFERER } from '../../services/bili/client.js';
 import { netAvailable } from '../../services/net.js';
-import { loadSession, loadSettings, saveSession, logWarn } from '../../services/storage.js';
+import { loadSession, loadSessionWithStatus, loadSettings, saveSession, logWarn } from '../../services/storage.js';
 import * as player from '../../services/player.js';
 import {
   buildProfile, ensureProfile, readFalconEnv, playVideoRectsFor
@@ -692,9 +692,12 @@ export default {
       this.target = { bvid: settings.bvid };
       this.bvidText = settings.bvid;
 
-      const session = await loadSession();
+      const sessRes = await loadSessionWithStatus();
+      let activeSession = sessRes.session;
       if (myGen !== this.gen) return;
-      if (session.buvid3) this.client.setCookie(cookieFromSession(session));
+      if (activeSession.buvid3 || (activeSession.login && activeSession.login.SESSDATA)) {
+        this.client.setCookie(cookieFromSession(activeSession));
+      }
 
       const cancelled = () => myGen !== this.gen;
       const result = await runProbe({
@@ -719,8 +722,15 @@ export default {
         },
         onSession: (s) => {
           if (myGen !== this.gen) return;
-          this.client.setCookie(cookieFromSession(s));
-          saveSession(s);
+          const merged = Object.assign({}, activeSession, {
+            version: 2,
+            buvid3: (s && s.buvid3) || activeSession.buvid3 || '',
+            buvid4: (s && s.buvid4) || activeSession.buvid4 || '',
+            updatedAt: (s && s.updatedAt) || Date.now()
+          });
+          activeSession = merged;
+          this.client.setCookie(cookieFromSession(merged));
+          if (sessRes.ok) saveSession(merged);
         }
       });
 

@@ -2276,7 +2276,7 @@ import { fetchArticle } from '../../services/bili/article.js';
 /* 头像归一：设备上 i0/i1/i2.hdslb.com 解析不了，必须换 archive.biliimg.com */
 import { normalizeImageUrl } from '../../services/imgurl.js';
 import { createClient, cookieFromSession, DEFAULT_UA, REFERER } from '../../services/bili/client.js';
-import { KEYS, getJson, setJson, loadSession, logWarn, getRecentLogs } from '../../services/storage.js';
+import { KEYS, getJson, setJson, loadSession, loadSessionWithStatus, normalizeSession, logWarn, getRecentLogs } from '../../services/storage.js';
 import {
   submitFeedback,
   FEEDBACK_LOG_WINDOW_MS,
@@ -4204,7 +4204,9 @@ export default {
       pruneMissingCache(this.videoCache).then((kept) => {
         if (Array.isArray(kept)) this.videoCache = kept;
       }).catch(() => {});
-      let sess = await loadSession();
+      const sessRes = await loadSessionWithStatus();
+      let sess = sessRes.session;
+      const canPersistSession = sessRes.ok;
       this.session = sess;
       if (sess.buvid3) {
         // 仅供诊断页/日志使用；「我的」页不展示这种短码，未登录时给用户看得懂的引导文案
@@ -4231,7 +4233,11 @@ export default {
             sess = Object.assign({}, sess, {
               version: 2, buvid3: fp.buvid3, buvid4: fp.buvid4 || ''
             });
-            await saveSession(sess);
+            if (canPersistSession) {
+              await saveSession(sess);
+            } else {
+              logWarn('[bili] 会话读取异常(' + (sessRes.reason || 'unknown') + ')，跳过写入避免覆盖登录态');
+            }
             this.session = sess;
             this.buvidShort = fp.buvid3;
             logWarn('[bili] buvid 已补齐（' + fp.buvid3.length + ' 字符）');
@@ -6475,8 +6481,8 @@ export default {
      *
      * 两处必须逐像素同源：页面 DOM（bands）与这里。任何一处自己算，
      * 切 P / 开关字幕就会各走各的，画面和挖洞区错开。 */
-    async buildVideoRect() {
-      const s = this.play.session;
+    async buildVideoRect(sessionOverride) {
+      const s = sessionOverride || this.play.session;
       if (!s || this.mode !== 'play') return null;
       const p = await ensureProfile();
       if (s.portrait === true) {
@@ -6639,7 +6645,8 @@ export default {
       }
       try {
         const prof = await ensureProfile();
-        const zoomCmd = isZoom && !!(prof && prof.swScale || this.play.useWayland);
+        const activeSwScale = (prof && prof.swScale) || (s && s.openArgs && s.openArgs.swScale) || 0;
+        const zoomCmd = isZoom && !!(activeSwScale || this.play.useWayland);
         const send = zoomCmd ? player.setVideoZoom : player.setVideoRect;
         let res = await send(r.physical.x, r.physical.y, r.physical.width, r.physical.height);
         if (zoomCmd && res && res.ok === false && res.code === 'PLAYER_UNSUPPORTED') {
@@ -9792,16 +9799,20 @@ export default {
     async onLoginSuccess(r, myGen) {
       this.qr.state = 'ok';
       this.qr.message = '登录成功！';
-      const sess = await loadSession();
+      const sessRes = await loadSessionWithStatus();
+      const baseSess = (this.session && this.session.login && this.session.login.SESSDATA && !sessRes.ok)
+        ? this.session
+        : sessRes.session;
       if (myGen !== this.gen) return;
-      const merged = Object.assign({}, sess, {
+      const merged = normalizeSession(Object.assign({}, baseSess, {
         version: 2,
         login: Object.assign({}, r.cookies, {
           loggedAt: Date.now()
         })
-      });
+      }));
       await saveSession(merged); // 归一化落盘（用户要求：保存登录信息）
-      this.client.setCookie(cookieFromSession(await loadSession()));
+      this.session = merged;
+      this.client.setCookie(cookieFromSession(merged));
       // Cookie 已变更 → 立即作废登录前的匿名推荐缓存（放在 nav 验证之前：
       // 后续 gen 变化跳过日志/档案时，缓存失效也不受影响）
       this.rcmdItems = [];
@@ -9809,14 +9820,19 @@ export default {
       const prof = parseNavProfile(await this.client.request('/x/web-interface/nav'));
       if (myGen !== this.gen) return;
       if (prof.ok) {
-        const withProfile = await loadSession();
-        withProfile.login = Object.assign({}, withProfile.login, {
-          mid: prof.mid,
-          uname: prof.uname,
-          level: prof.level,
-          face: prof.face
-        });
+        const latest = await loadSession();
+        const latestBase = (latest && latest.login && latest.login.SESSDATA) ? latest : merged;
+        const withProfile = normalizeSession(Object.assign({}, latestBase, {
+          version: 2,
+          login: Object.assign({}, latestBase.login, {
+            mid: prof.mid,
+            uname: prof.uname,
+            level: prof.level,
+            face: prof.face
+          })
+        }));
         await saveSession(withProfile);
+        this.session = withProfile;
         this.profile = prof;
         this.profileStatus = '已验证';
         // 日志只记公开档案（mid/uname），绝不记 cookie
@@ -10168,9 +10184,11 @@ export default {
       this.mineView = 'info';
     },
     async onLogout() {
-      const sess = await loadSession();
-      sess.login = null;
+      const sessRes = await loadSessionWithStatus();
+      const base = sessRes.ok ? sessRes.session : (this.session || sessRes.session);
+      const sess = Object.assign({}, base, { version: 2, login: null });
       await saveSession(sess);
+      this.session = sess;
       this.client.setCookie(cookieFromSession(sess));
       this.profile = null;
       this.profileStatus = '';
@@ -10239,47 +10257,64 @@ export default {
       this.replyDetail = null;
     },
     async onTogglePortraitMode() {
+      if (this._portraitSwitching) return;
       const s = this.play.session;
       if (!s || s.live || !s.openArgs) return;
+      this._portraitSwitching = true;
+      this.stopPoll();
       const myGen = this.gen;
       const prevPortrait = s.portrait === true;
       const nextPortrait = !prevPortrait;
       const posMs = Math.max(0, Math.floor(this.play.positionMs || 0));
       const wasPaused = this.play.state === 'paused';
-      const p = await ensureProfile();
-      if (this.gen !== myGen) return;
-      this.ptCommentOpen = false;
-      this.ui.side = false;
-      this.ui.chrome = false;
-      this.videoScale = 1;
-      this.videoPanX = 0;
-      this.videoPanY = 0;
-      this.clearPinchState();
-      this.play.session = Object.assign({}, s, { portrait: nextPortrait });
-      const rectRes = await this.buildVideoRect();
-      if (this.gen !== myGen) return;
-      const rect = rectRes ? rectRes.physical : s.rectPhysical;
-      const transpose = nextPortrait ? 0 : p.transpose;
-      this.play.note = nextPortrait ? '切换竖屏中…' : '切换横屏中…';
-      this.stopPoll();
-      const r = await reopenSession(this.makeCtx(myGen), this.play.session, posMs, rect, { transpose: transpose });
-      if (this.gen !== myGen) return;
-      if (!r || !r.ok) {
-        this.play.session = Object.assign({}, s, { portrait: prevPortrait });
-        this.play.note = (r && r.message) || '切换方向失败';
+      try {
+        this.play.state = 'loading';
+        this.play.note = nextPortrait ? '切换竖屏中…' : '切换横屏中…';
+        const p = await ensureProfile();
+        if (this.gen !== myGen) return;
+        const nextSession = Object.assign({}, s, { portrait: nextPortrait });
+        const rectRes = await this.buildVideoRect(nextSession);
+        if (this.gen !== myGen) return;
+        const rect = rectRes ? rectRes.physical : s.rectPhysical;
+        const transpose = nextPortrait ? 0 : p.transpose;
+        const swScale = nextPortrait ? (p.swScale || 2) : p.swScale;
+        /* 先在旧布局 + holeVisible=false 下彻底关停旧 KMS 管线，再切竖屏 DOM 与重开，避免父子双 @click 或带帧切换挖洞导致 X6 Pro 崩溃 */
+        await closeSession(this.makeCtx(myGen));
+        if (this.gen !== myGen) return;
+        this.ptCommentOpen = false;
+        this.ui.side = false;
+        this.ui.chrome = false;
+        this.videoScale = 1;
+        this.videoPanX = 0;
+        this.videoPanY = 0;
+        this.clearPinchState();
+        this.play.session = nextSession;
+        const r = await reopenSession(this.makeCtx(myGen), this.play.session, posMs, rect, {
+          transpose: transpose,
+          swScale: swScale
+        });
+        if (this.gen !== myGen) return;
+        if (!r || !r.ok) {
+          this.play.session = Object.assign({}, s, { portrait: prevPortrait });
+          this.play.state = 'error';
+          this.play.note = (r && r.message) || '切换方向失败';
+          return;
+        }
+        this._rectKey = rect ? (rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height) : '';
+        this._zoomViewKey = '';
+        this._dmLastTickKey = '';
+        this.dm.fed = false;
+        this.dm.native = -1;
+        if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
+        this.play.state = wasPaused ? 'paused' : 'playing';
+        this.play.note = '';
+        if (wasPaused) {
+          try { await player.pause(); } catch (_) {}
+        }
         this.startPoll(myGen);
-        return;
+      } finally {
+        this._portraitSwitching = false;
       }
-      this._rectKey = rect ? (rect.x + ',' + rect.y + ',' + rect.width + ',' + rect.height) : '';
-      this._zoomViewKey = '';
-      this._dmLastTickKey = '';
-      if (this._dmLaneState) resetDmLaneState(this._dmLaneState);
-      this.play.state = wasPaused ? 'paused' : 'playing';
-      this.play.note = '';
-      if (wasPaused) {
-        try { await player.pause(); } catch (_) {}
-      }
-      this.startPoll(myGen);
     },
     // 模板不能直接调模块函数 → 方法转发（两个 label）
     // 名字刻意与导入的 videoQualityLabel 等不同：方法内直接调同名导入虽然也能解析到

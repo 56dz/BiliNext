@@ -683,7 +683,9 @@ export async function openVideo(ctx, item) {
      * 自选平面可能没有缩放器，靠它保证画面比例正确（X7 Pro 默认开）。 */
     panelOffset: profile.panelXOffset,
     planeId: profile.planeId,
-    swScale: profile.swScale,
+    /* X6 Pro 竖屏模式（transpose=0）若继续走 swScale=0，1080p 横屏视频需在 150 行扫描窗内做 >7x 硬件缩放，
+     * 切竖屏时开启 videoscale（swScale=2）将帧预先缩放到目标窗口尺寸，横屏保持原硬件直通。 */
+    swScale: portrait ? (profile.swScale || 2) : profile.swScale,
     /* 【3.5.6 第四轮】videoscale 输出倍率：X7 Pro 的 1:1 平面只认 buffer
      * 像素尺寸，放大 buffer 才能让画面铺满挖洞区。100 = 与矩形等大。 */
     bufScale: profile.bufScale,
@@ -808,6 +810,7 @@ export async function reopenSession(ctx, session, startMs, rect, extraArgs) {
     /* 必须先关：native 的 open 在 has_session 时直接返回 PLAYER_ALREADY_RUNNING
      * （player.c），不会帮你把旧会话踢掉。closeSession 是幂等的。 */
     await closeSession(ctx);
+    if (cancelled(ctx)) return { ok: false, stage: 'cancel', message: '已取消' };
     res = await ctx.player.openSession(args);
   } catch (e) {
     return { ok: false, message: (e && e.message) || '重开异常' };
@@ -819,10 +822,13 @@ export async function reopenSession(ctx, session, startMs, rect, extraArgs) {
       message: (res && (res.code + ': ' + res.error)) || '重开失败'
     };
   }
-  /* 会话里的 rectPhysical 与 openArgs.transpose 必须跟着换：键盘避让/字幕开关恢复矩形时用的是它。 */
+  /* 会话里的 rectPhysical 与 openArgs.transpose/swScale 必须跟着换：键盘避让/字幕开关恢复矩形时用的是它。 */
   session.rectPhysical = args.rect;
-  if (extraArgs && typeof extraArgs.transpose === 'number') {
-    session.openArgs = Object.assign({}, session.openArgs, { transpose: extraArgs.transpose });
+  if (extraArgs && (typeof extraArgs.transpose === 'number' || typeof extraArgs.swScale === 'number')) {
+    const patch = {};
+    if (typeof extraArgs.transpose === 'number') patch.transpose = extraArgs.transpose;
+    if (typeof extraArgs.swScale === 'number') patch.swScale = extraArgs.swScale;
+    session.openArgs = Object.assign({}, session.openArgs, patch);
   }
   return {
     ok: true,
