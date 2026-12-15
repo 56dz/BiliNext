@@ -794,7 +794,25 @@ static int elem_has_prop(const char *factory_name, const char *prop_name) {
  *     parse_bin 直接失败），得不偿失。
  *   · swScale=0（X6 Pro）照旧：rotation 交给 mppvideodec + kmssink 硬件旋转。
  */
+static int use_wl_rotate(void) {
+    return g_w.use_wayland && g_w.rotate != 0 &&
+           elem_has_prop("waylandsink", "rotate-method");
+}
+
+static const char *wl_rotate_arg(void) {
+    if (!use_wl_rotate()) return "";
+    if (g_w.rotate == 90) return " rotate-method=90r";
+    if (g_w.rotate == 180) return " rotate-method=180";
+    if (g_w.rotate == 270) return " rotate-method=90l";
+    return "";
+}
+
 static int decoder_rotation(void) {
+    /* waylandsink 场景下优先把旋转交给 waylandsink rotate-method（Weston 合成器旋转），
+     * 避免 mppvideodec RGA 旋转对非 16 对齐高度（如 720x810 -> 810x720 stride=812）
+     * 产出非 16/64 对齐 DMABUF，触发 Weston GL-renderer 导入 R8 失败（error 7），
+     * 直接打死共享宿主 wl_display 导致黑屏死机。 */
+    if (use_wl_rotate()) return 0;
     return g_w.rotate;
 }
 
@@ -2269,10 +2287,10 @@ static void on_pad_added_locked(GstElement *el, GstPad *pad, void *data) {
                          "h264parse ! mppvideodec%s ! "
                          "%s"
                          "%s"
-                         "waylandsink name=vsink sync=true max-lateness=%d qos=%s %s",
+                         "waylandsink name=vsink%s sync=true max-lateness=%d qos=%s %s",
                          qbufs, qbytes, qns,
                          mppargs, fpscap, vrate,
-                         late_ms, qos_s, tsoff);
+                         wl_rotate_arg(), late_ms, qos_s, tsoff);
             } else {
                 snprintf(desc, sizeof(desc),
                          /* 视频队列必须按「时间/字节」限界，不能按 buffer 个数（见 PB2_VIDEO_QUEUE_*） */
@@ -2297,10 +2315,10 @@ static void on_pad_added_locked(GstElement *el, GstPad *pad, void *data) {
                          "h265parse ! mppvideodec%s ! "
                          "%s"
                          "%s"
-                         "waylandsink name=vsink sync=true max-lateness=%d qos=%s %s",
+                         "waylandsink name=vsink%s sync=true max-lateness=%d qos=%s %s",
                          qbufs, qbytes, qns,
                          mppargs, fpscap, vrate,
-                         late_ms, qos_s, tsoff);
+                         wl_rotate_arg(), late_ms, qos_s, tsoff);
             } else {
                 snprintf(desc, sizeof(desc),
                          "queue max-size-buffers=%d max-size-bytes=%d "
@@ -4147,9 +4165,9 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
                 n = snprintf(desc, sizeof(desc),
                              "filesrc location=\"%s\" ! %s ! mppvideodec%s ! "
                              "%svideorate ! %s"
-                             "waylandsink name=vsink sync=true max-lateness=%d",
+                             "waylandsink name=vsink%s sync=true max-lateness=%d",
                              loc1, parser, mpp_rot_arg, vpre, vpost,
-                             PB2_MAX_LATENESS);
+                             wl_rotate_arg(), PB2_MAX_LATENESS);
             } else {
                 n = snprintf(desc, sizeof(desc),
                              "filesrc location=\"%s\" ! %s ! mppvideodec%s ! "
