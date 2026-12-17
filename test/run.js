@@ -2935,7 +2935,7 @@ async function main() {
      * 16:9 → 中列 469x266 里 fit 成 469x264 → 物理 {2,278,264,468}。 */
     /* 【3.5.12】中列按 16:9 反算（473x266），16:9 源 fit 后正好铺满洞，
      * 不再有左右 2px 信箱、也不给底部控制条让位 → 物理 {0,274,266,472}。 */
-    assert.deepStrictEqual(o.rect, { x: 0, y: 274, width: 266, height: 472 });
+    assert.deepStrictEqual(o.rect, { x: 0, y: 244, width: 266, height: 472 });
     assert.strictEqual(o.userAgent, DEFAULT_UA);
     assert.strictEqual(o.referer, REFERER);
     assert.strictEqual(o.fps, HTML5_FPS); // 不锁死数值：锚定 openVideo 传递配置常量（v2.5.1 起 24）
@@ -2976,7 +2976,7 @@ async function main() {
     assert.strictEqual(r.session.durationMs, 60000);
     assert.strictEqual(r.session.title, 'feed标题', 'item 标题优先');
     // 同上：node 无 env → 回退 X6 Pro（swScale=0，不做 16 收边）
-    assert.deepStrictEqual(w.calls.open[0].rect, { x: 0, y: 274, width: 266, height: 472 });
+    assert.deepStrictEqual(w.calls.open[0].rect, { x: 0, y: 244, width: 266, height: 472 });
   });
   test('play_session: 多P稿件用当前P的时长（view.duration 是所有P之和）', async () => {
     const w = fakePlayDeps();
@@ -3016,7 +3016,7 @@ async function main() {
      * 1080x1920 → 逻辑 150x266 → 物理 {0,436,266,150}（宽高互换的竖柱）。
      * plane 只有画面那么宽，左右没有 add-borders 的绿幕，
      * 多出来的黑由 UI 层（hole 之外的 fb 黑）提供。 */
-    assert.deepStrictEqual(rect, { x: 0, y: 436, width: 266, height: 150 });
+    assert.deepStrictEqual(rect, { x: 0, y: 404, width: 266, height: 150 });
     assert.ok(rect.height < rect.width, '竖屏输出应为竖长方形（物理宽高互换后）');
     const outRatio = rect.height / rect.width;
     const srcRatio = 1080 / 1920;
@@ -4874,11 +4874,11 @@ async function main() {
     assert.strictEqual(L.grid.card, 166);
     assert.strictEqual(L.grid.width, 870);
     assert.strictEqual(L.grid.thumbH, 93);
-    assert.strictEqual(L.play.left, 213);
-    /* 【3.5.12】中列宽按 16:9 反算（用户 m19885：视频要铺满播放区）。
-     * 266 * 16/9 ≈ 472.9 → 473，右列被压到 274 但仍高于 232 的下限。 */
+    assert.strictEqual(L.play.left, 244);
+    /* 【3.5.12】中列宽按 16:9 反算（用户 m19885：视频要铺满播放区），并右移到全屏居中位（x=244）。
+     * 266 * 16/9 ≈ 472.9 → 473，右列同步收窄为 243。 */
     assert.strictEqual(L.play.mid, 473);
-    assert.strictEqual(L.play.right, 274);
+    assert.strictEqual(L.play.right, 243);
     assert.strictEqual(L.play.left + L.play.mid + L.play.right, 960);
     /* 中列**整列都是画面**（seekH 恒 0、不再从画面里扣一条控制条）。
      * 【3.5.32】进度条从右列顶部搬到左列（用户 m02342-1：要在播放键/±10s/
@@ -4900,7 +4900,7 @@ async function main() {
     assert.strictEqual(L.play.rightInputH, 26);
     assert.strictEqual(L.play.rightBodyH + L.play.rightInputH, 266);
     /* 轨道宽仍按「进度条所在列」算：现在它在左列，所以是 left - 16。 */
-    assert.strictEqual(L.play.seekTrackW, 197);
+    assert.strictEqual(L.play.seekTrackW, 228);
     assert.strictEqual(L.article.bodyW, 896);
     assert.strictEqual(L.article.coverW, 880);
   });
@@ -7761,7 +7761,7 @@ async function main() {
     const L960 = lay.buildLayout(960, 266);
     assert.strictEqual(L960.gridNext.artCard, 429, '960宽下图文2列卡片宽应为429px');
     assert.strictEqual(L960.article.stageFullW, 892, '收起评论时图文画布占满960-68=892px');
-    assert.strictEqual(L960.article.commentW, 274, '展开评论时右侧栏应为274px');
+    assert.strictEqual(L960.article.commentW, 243, '展开评论时右侧栏应与播放右栏统一为243px');
     assert.strictEqual(L960.article.stageSideW + L960.article.commentW + L960.navNext, 960, '左栏+正文+评论侧栏严格等于视口宽');
 
     const fs = require('fs');
@@ -7916,7 +7916,7 @@ async function main() {
     assert.strictEqual(x6p.panelXOffset, 107);
     assert.strictEqual(x6p.swScale, 0);
     const x6pRect = dp.playVideoRectsFor(16, 9, x6p, true);
-    assert.deepStrictEqual(x6pRect.physical, { x: 0, y: 274, width: 266, height: 472 });
+    assert.deepStrictEqual(x6pRect.physical, { x: 0, y: 244, width: 266, height: 472 });
 
     const x7p = dp.buildProfile({ env: { width: 936, height: 280, model: 'YDPY02' } });
     assert.strictEqual(x7p.name, 'x7p');
@@ -7926,7 +7926,7 @@ async function main() {
     assert.strictEqual(x7p.panelXOffset, 0);
     assert.strictEqual(x7p.swScale, 2);
     const x7pRect = dp.playVideoRectsFor(16, 9, x7p, true);
-    assert.strictEqual(x7pRect.logical.x, 208);
+    assert.strictEqual(x7pRect.logical.x, 219);
     assert.strictEqual(x7pRect.logical.width, 498);
     assert.strictEqual(x7pRect.logical.height, 280);
 
@@ -7951,7 +7951,7 @@ async function main() {
       assert.strictEqual(xm.swScale, 2, m + ' swScale 须为 2');
     }
     const x7Rect = dp.playVideoRectsFor(16, 9, x7, true);
-    assert.strictEqual(x7Rect.logical.x, 213);
+    assert.strictEqual(x7Rect.logical.x, 244);
     assert.strictEqual(x7Rect.logical.width, 473);
     assert.strictEqual(x7Rect.logical.height, 266);
 
@@ -7960,14 +7960,15 @@ async function main() {
     assert.strictEqual(p5.logical.width, 960);
     assert.strictEqual(p5.logical.height, 266);
     assert.strictEqual(p5.planeId, -1);
-    assert.strictEqual(p5.panelXOffset, 107);
+    assert.strictEqual(p5.panelXOffset, 0, 'P5 waylandsink 挂载于 960x266 居中父表面，panelXOffset 须为 0');
     assert.strictEqual(p5.swScale, 0);
     const p5Rect = dp.playVideoRectsFor(16, 9, p5, true);
-    assert.deepStrictEqual(p5Rect.physical, { x: 0, y: 274, width: 266, height: 472 });
+    assert.deepStrictEqual(p5Rect.physical, { x: 0, y: 244, width: 266, height: 472 });
 
     const lay936 = ly.buildLayout(936, 280);
+    assert.strictEqual(lay936.play.left, 219);
     assert.strictEqual(lay936.play.mid, 498);
-    assert.ok(lay936.play.right >= 220);
+    assert.strictEqual(lay936.play.right, 219);
 
     const fs = require('fs');
     const path = require('path');
@@ -8671,6 +8672,181 @@ async function main() {
     const diagSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'diag', 'diag.vue'), 'utf8');
     assert.ok(diagSrc.includes('Object.assign({}, activeSession') && diagSrc.includes('if (sessRes.ok) saveSession(merged)'),
       'diag.vue onSession 必须合并 activeSession 保留 login，不得传 version:1 清空登录态');
+  });
+
+  await test('Issue #15 & #13：P5 GStreamer 1.14.4 Wayland 符号兜底与息屏纯音频播放契约', async () => {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const root = pathx.join(__dirname, '..');
+
+    // 1) Native C 源码契约检查（P5 GStreamer 1.14.4 / backlight / raw1 videoflip / video=0）
+    const sessionC = fsx.readFileSync(pathx.join(root, 'native', 'csrc', 'session', 'session.c'), 'utf8');
+    assert.ok(sessionC.includes('gst_is_wayland_display_handle_need_context_message'),
+      'session.c 应兼容 GStreamer 1.14.4 的 gst_is_wayland_display_handle_need_context_message');
+    assert.ok(sessionC.includes('gst_wayland_display_handle_context_new'),
+      'session.c 应兼容 GStreamer 1.14.4 的 gst_wayland_display_handle_context_new');
+    assert.ok(sessionC.includes('gst_mini_object_unref'),
+      'session.c 应在缺少 gst_context_unref 时回退 gst_mini_object_unref');
+    assert.ok(sessionC.includes('pb2_src_open_ex'),
+      'session.c 应通过 pb2_src_open_ex 向数据源透传 audio_only');
+    assert.ok(sessionC.includes('videoflip video-direction=%s'),
+      'session.c raw1 分支应在无 mpp/wl 硬旋时插入 videoflip');
+
+    const clockC = fsx.readFileSync(pathx.join(root, 'native', 'csrc', 'core', 'clock.c'), 'utf8');
+    assert.ok(clockC.includes('/sys/class/backlight') && clockC.includes('bl_power'),
+      'clock.c pb2_screen_off 应扫描 /sys/class/backlight/*/bl_power 兜底');
+
+    const jsapiC = fsx.readFileSync(pathx.join(root, 'native', 'csrc', 'jsapi_player2.c'), 'utf8');
+    assert.ok(jsapiC.includes('argc >= 25') && jsapiC.includes('req->video'),
+      'jsapi_player2.c js_open 应解析第 25 参 req->video');
+
+    const srcHttpC = fsx.readFileSync(pathx.join(root, 'native', 'csrc', 'source', 'src_http.c'), 'utf8');
+    assert.ok(srcHttpC.includes('pb2_src_open_ex') && srcHttpC.includes('audio_only'),
+      'src_http.c 应实现 pb2_src_open_ex 与纯音频拉流/MAP_AUDIO');
+
+    // 2) video_settings.js: screenOffPlay 默认关闭、持久化规范化与文案
+    const vsMod = await import('../src/services/video_settings.js');
+    assert.strictEqual(vsMod.DEFAULT_VIDEO_SETTINGS.screenOffPlay, false);
+    assert.strictEqual(vsMod.isScreenOffPlay(vsMod.normalizeVideoSettings({})), false);
+    assert.strictEqual(vsMod.isScreenOffPlay(vsMod.normalizeVideoSettings({ screenOffPlay: true })), true);
+    assert.strictEqual(vsMod.screenOffPlayLabel({ screenOffPlay: false }), '关闭');
+    assert.strictEqual(vsMod.screenOffPlayLabel({ screenOffPlay: true }), '开启');
+    const migrated = vsMod.normalizeVideoSettings({ version: 1, quality: '360p', fpsCap: 30, screenOffPlay: true });
+    assert.strictEqual(migrated.screenOffPlay, true);
+
+    // 3) player.js buildOpenSessionArgs & play_session.js reopenSession({ audioOnly: true })
+    const playerMod = await import('../src/services/player.js');
+    const psMod = await import('../src/services/play_session.js');
+    const openCalls = [];
+    let closedCount = 0;
+    const sess = {
+      bvid: 'BV1xx',
+      cid: 123,
+      openArgs: {
+        input: 'https://v.example/v.m4s',
+        input2: 'https://v.example/a.m4s',
+        durationMs: 60000,
+        fps: 30,
+        audio: true,
+        transpose: 1,
+        rect: { x: 10, y: 20, width: 300, height: 200 },
+        panelOffset: 107,
+        planeId: -1,
+        swScale: 0,
+        isLive: false
+      }
+    };
+    const defaultArgs = playerMod.buildOpenSessionArgs(sess.openArgs);
+    assert.strictEqual(defaultArgs.length, 25);
+    assert.strictEqual(defaultArgs[24], 1, '默认应传第 25 参 video=1');
+    const audioArgs = playerMod.buildOpenSessionArgs(Object.assign({}, sess.openArgs, { video: false }));
+    assert.strictEqual(audioArgs.length, 25);
+    assert.strictEqual(audioArgs[24], 0, 'video:false 应传第 25 参 video=0');
+
+    const mockPlayer = {
+      async stop() { closedCount++; },
+      async release() { closedCount++; },
+      async openSession(args) {
+        openCalls.push(playerMod.buildOpenSessionArgs(args));
+        return { ok: true, outWidth: 0, outHeight: 0, fps: 0, audioRate: 48000 };
+      }
+    };
+    const reRes = await psMod.reopenSession(
+      { cancelled: () => false, player: mockPlayer },
+      sess,
+      12500,
+      { x: 10, y: 20, width: 300, height: 200 },
+      { audioOnly: true }
+    );
+    assert.strictEqual(reRes.ok, true);
+    assert.strictEqual(closedCount, 2);
+    assert.strictEqual(openCalls.length, 1);
+    assert.strictEqual(openCalls[0][1], 12500);
+    assert.strictEqual(openCalls[0][24], 0, 'audioOnly:true 重开应传第 25 参 video=0');
+    assert.strictEqual(sess.openArgs.video, undefined, 'reopenSession 不得污染 session.openArgs');
+
+    // 4) index.vue UI 与生命周期契约
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(vueSrc.includes('onToggleScreenOffPlay') && vueSrc.includes('enterScreenOffAudioMode') && vueSrc.includes('exitScreenOffAudioMode'),
+      'index.vue 应包含息屏播放开关及进出纯音频模式方法');
+    assert.ok(vueSrc.includes('!this.play.audioOnly') && vueSrc.includes('!audioOnlyMode'),
+      'index.vue 应在纯音频息屏模式关闭挖洞并放行看门狗');
+  });
+
+  await test('听视频界面：多行字幕窗口 + 滚筒定时关闭器 + 开关契约', async () => {
+    const fsx = require('fs');
+    const pathx = require('path');
+    const root = pathx.join(__dirname, '..');
+
+    const subMod = await import('../src/services/bili/subtitle.js');
+    const cues = [
+      { fromMs: 1000, toMs: 3000, text: '第一句台词' },
+      { fromMs: 3500, toMs: 6000, text: '第二句台词' },
+      { fromMs: 6200, toMs: 9000, text: '第三句台词' },
+      { fromMs: 9500, toMs: 12000, text: '第四句台词' },
+      { fromMs: 12500, toMs: 15000, text: '第五句台词' }
+    ];
+    const w1 = subMod.subtitleLinesAt(cues, 4000, 0, 3);
+    assert.strictEqual(w1.activeIndex, 1);
+    assert.strictEqual(w1.lines.length, 4);
+    assert.strictEqual(w1.lines[0].text, '第二句台词');
+    assert.strictEqual(w1.lines[0].active, true);
+    assert.strictEqual(w1.lines[1].text, '第三句台词');
+    assert.strictEqual(w1.lines[1].active, false);
+
+    // 句间空白：pivot 指向下一句，active=false
+    const wGap = subMod.subtitleLinesAt(cues, 3200, 0, 2);
+    assert.strictEqual(wGap.activeIndex, -1);
+    assert.strictEqual(wGap.lines[0].text, '第二句台词');
+    assert.strictEqual(wGap.lines[0].active, false);
+
+    const stMod = await import('../src/services/sleep_timer.js');
+    assert.strictEqual(stMod.SLEEP_HOURS.length, 24);
+    assert.strictEqual(stMod.SLEEP_MINUTES.length, 60);
+    assert.strictEqual(stMod.clampSleepHour(-3), 0);
+    assert.strictEqual(stMod.clampSleepHour(99), 23);
+    assert.strictEqual(stMod.clampSleepMinute(75), 59);
+    assert.strictEqual(stMod.pad2(5), '05');
+    assert.strictEqual(stMod.wheelIndexFromScrollY(65, 32, 23), 2);
+    assert.strictEqual(stMod.computeSleepDurationMs(1, 30), 5400000);
+    assert.strictEqual(stMod.formatCountdownClock(90500), '01:31');
+    assert.strictEqual(stMod.formatCountdownClock(3661000), '01:01:01');
+    assert.strictEqual(stMod.formatSleepPickLabel(0, 15), '15分钟');
+    assert.strictEqual(stMod.formatSleepPickLabel(1, 5), '1小时5分');
+
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(vueSrc.includes('listen-sw') && vueSrc.includes('onToggleListenMode'),
+      'index.vue 应包含「听」胶囊拨片开关');
+    assert.ok(vueSrc.includes('audio-stage') && vueSrc.includes('audioSubtitleLines'),
+      'index.vue 应包含音频播放字幕界面');
+    assert.ok(vueSrc.includes('sleep-wheels-row') && vueSrc.includes('onSleepTimerExpired'),
+      'index.vue 应包含滚筒式定时关闭器与到期暂停逻辑');
+    const lessSrc = fsx.readFileSync(pathx.join(root, 'src', 'styles', 'base.less'), 'utf8');
+    const lessTail = lessSrc.slice(lessSrc.indexOf('.listen-sw'));
+    assert.strictEqual(lessTail.includes('width: 100%'), false,
+      'base.less 新样式不应新增 width: 100%（用 align-self: stretch）');
+  });
+
+  test('播放区对齐全屏居中位置且左右栏自适应同步更新', async () => {
+    const lay = await import('../src/services/layout.js');
+    const dp = await import('../src/services/device_profile.js');
+    for (const [w, h, nm] of [[960, 266, 'x6p'], [936, 280, 'x7p']]) {
+      const L = lay.buildLayout(w, h);
+      const S = lay.layoutStyles(L);
+      const p = dp.buildProfile({ name: nm });
+      const normalRect = dp.playVideoRectsFor(1920, 1080, p, false, p.videoArea);
+      const fullRect = dp.playVideoRectsFor(1920, 1080, p, false, { x: 0, y: 0, width: p.logical.width, height: p.logical.height });
+      assert.deepStrictEqual(normalRect.logical, fullRect.logical, nm + ' 16:9 常规视频逻辑位置须与全屏居中位置严格一致');
+      assert.deepStrictEqual(normalRect.physical, fullRect.physical, nm + ' 16:9 常规视频物理矩形须与全屏位置严格一致');
+      assert.strictEqual(L.play.left + L.play.mid + L.play.right, w, nm + ' 三列之和严格等于视口宽');
+      assert.strictEqual(parseInt(S.leftInner.width, 10) + 20, L.play.left, nm + ' leftInner 同步跟随 left');
+      assert.strictEqual(parseInt(S.rightInner.width, 10) + 16, L.play.right, nm + ' rightInner 同步跟随 right');
+      assert.strictEqual(parseInt(S.pinBox.width, 10) + parseInt(S.pinSend.width, 10) + 24, L.play.right, nm + ' 右栏输入行水平像素守恒');
+    }
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(vueSrc.includes('this.L.num.left) ? this.L.num.left : 244'), 'dlFillStyle 须读取 L.num.left');
+    assert.ok(vueSrc.includes('class="ip-choice ip-choice-def" : "ip-choice"') || vueSrc.includes(':style="s2(L.rightInner, ch.isDefault'),
+      '互动选项须按 L.rightInner 自适应右栏宽度');
   });
 
 }

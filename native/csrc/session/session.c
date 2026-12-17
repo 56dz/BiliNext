@@ -844,12 +844,25 @@ static int init_wayland_overlay_api(void) {
         dlsym(RTLD_DEFAULT, "gst_bus_set_sync_handler");
     g_wl_api.is_wl_disp_need_ctx = (gboolean (*)(GstMessage *))
         dlsym(RTLD_DEFAULT, "gst_is_wl_display_handle_need_context_message");
+    if (!g_wl_api.is_wl_disp_need_ctx) {
+        /* GStreamer 1.14.x（如 P5）使用 gst_is_wayland_* 命名 */
+        g_wl_api.is_wl_disp_need_ctx = (gboolean (*)(GstMessage *))
+            dlsym(RTLD_DEFAULT, "gst_is_wayland_display_handle_need_context_message");
+    }
     g_wl_api.wl_disp_ctx_new = (void *(*)(void *))
         dlsym(RTLD_DEFAULT, "gst_wl_display_handle_context_new");
+    if (!g_wl_api.wl_disp_ctx_new) {
+        g_wl_api.wl_disp_ctx_new = (void *(*)(void *))
+            dlsym(RTLD_DEFAULT, "gst_wayland_display_handle_context_new");
+    }
     g_wl_api.elem_set_ctx = (void (*)(GstElement *, void *))
         dlsym(RTLD_DEFAULT, "gst_element_set_context");
     g_wl_api.ctx_unref = (void (*)(void *))
         dlsym(RTLD_DEFAULT, "gst_context_unref");
+    if (!g_wl_api.ctx_unref) {
+        /* GStreamer 1.14 中 gst_context_unref 是内联函数，导出符号为 gst_mini_object_unref */
+        g_wl_api.ctx_unref = (void (*)(void *))gst_mini_object_unref;
+    }
     g_wl_api.is_prep_win_handle = (gboolean (*)(GstMessage *))
         dlsym(RTLD_DEFAULT, "gst_is_video_overlay_prepare_window_handle_message");
     g_wl_api.overlay_set_win_handle = (void (*)(void *, unsigned long))
@@ -874,9 +887,10 @@ static int init_wayland_overlay_api(void) {
             }
         }
     }
-    pb2_logf("wl_api: ok=%d disp_fn=%p surf_fn=%p ctx_fn=%p",
+    pb2_logf("wl_api: ok=%d disp_fn=%p surf_fn=%p need_ctx=%p ctx_new=%p ctx_unref=%p",
              g_wl_api.ok, (void *)g_wl_api.get_wl_display, (void *)g_wl_api.get_wl_surface,
-             (void *)g_wl_api.wl_disp_ctx_new);
+             (void *)g_wl_api.is_wl_disp_need_ctx, (void *)g_wl_api.wl_disp_ctx_new,
+             (void *)g_wl_api.ctx_unref);
     return g_wl_api.ok;
 }
 
@@ -2110,6 +2124,10 @@ static void on_pad_added_locked(GstElement *el, GstPad *pad, void *data) {
     }
 
     if (strncmp(cn, "video/", 6) == 0) {
+        if (g_w.req && g_w.req->video == 0) {
+            pb2_logf("pad-added: video skipped (audio-only mode)");
+            return;
+        }
         int src_w = 0, src_h = 0;
         pad_caps_size(pad, &src_w, &src_h);
         pb2_logf("pad-added: source=%dx%d (encoded) rotate=%d rect=%s swScale=%d buf=%d%%",
@@ -3555,6 +3573,13 @@ static int on_audio_buffer(GstPad *pad, GstPadProbeInfo *info, void *ud) {
     if (!buf) return GST_PAD_PROBE_OK;
     sz = gst_buffer_get_size(buf);
     atomic_fetch_add_explicit(&g_w.probe.abytes, (unsigned long long)sz, memory_order_relaxed);
+    if (g_w.req && g_w.req->video == 0 && g_w.frame_epoch_ms > 0) {
+        long long wait = pb2_now_ms() - g_w.frame_epoch_ms;
+        g_w.frame_epoch_ms = 0;
+        pb2_stats_patch_resync(&g_w.stats, 0, 0);
+        pb2_logf("first audio-only packet +%lldms (size=%llu) OK",
+                 wait, (unsigned long long)sz);
+    }
     /*
      * 【A/V 同步判据（2026-11-01）】记首个音频包到达时刻。
      *
@@ -3619,6 +3644,13 @@ static int on_audio_list(GstPad *pad, GstPadProbeInfo *info, void *ud) {
         if (b) total += (unsigned long long)gst_buffer_get_size(b);
     }
     atomic_fetch_add_explicit(&g_w.probe.abytes, total, memory_order_relaxed);
+    if (total > 0 && g_w.req && g_w.req->video == 0 && g_w.frame_epoch_ms > 0) {
+        long long wait = pb2_now_ms() - g_w.frame_epoch_ms;
+        g_w.frame_epoch_ms = 0;
+        pb2_stats_patch_resync(&g_w.stats, 0, 0);
+        pb2_logf("first audio-only list +%lldms (bytes=%llu) OK",
+                 wait, total);
+    }
     return GST_PAD_PROBE_OK;
 }
 
@@ -4102,8 +4134,9 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
     }
 
     if (!src_already_open) {
-        if (pb2_src_open(&g_w.src, req->input, req->input2, req->userAgent, req->referer,
-                         req->startMs, g_w.is_live ? -1 : req->durationMs) != 0) {
+        int audio_only = (req->video == 0) ? 1 : 0;
+        if (pb2_src_open_ex(&g_w.src, req->input, req->input2, req->userAgent, req->referer,
+                            req->startMs, g_w.is_live ? -1 : req->durationMs, audio_only) != 0) {
             pb2_stats_patch_error(&g_w.stats, PB2_E_OPEN_FAILED, "media source open failed");
             return -1;
         }
@@ -4143,7 +4176,7 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
                      g_w.is_live ? "tsdemux" : "matroskademux");
     } else {
         dmx = pick_demuxer(g_w.src.location, &raw1);
-        if (raw1) {
+        if (raw1 && req->video != 0) {
             /* 裸流：没有 demuxer，parser 直接接在 filesrc 后面。
              * 这种情况分支是确定的（只有视频），不需要 pad-added。 */
             const char *parser = (strstr(g_w.src.location, "265") ||
@@ -4155,26 +4188,34 @@ static int build_pipeline(pb2_open_req_t *req, int src_already_open) {
             video_pre_rate_desc(vpre, sizeof(vpre));
             video_post_rate_desc(vpost, sizeof(vpost));
             char mpp_rot_arg[32];
+            char vflip[64];
+            int dec_rot = decoder_rotation();
+            int has_mpp_rot = elem_has_prop("mppvideodec", "rotation");
             const char *far_s = elem_has_prop("kmssink", "force-aspect-ratio") ? "force-aspect-ratio=false" : "";
             const char *skip_s = elem_has_prop("kmssink", "skip-vsync") ? "skip-vsync=true" : "";
             mpp_rot_arg[0] = '\0';
-            if (elem_has_prop("mppvideodec", "rotation")) {
-                snprintf(mpp_rot_arg, sizeof(mpp_rot_arg), " rotation=%d", decoder_rotation());
+            if (has_mpp_rot) {
+                snprintf(mpp_rot_arg, sizeof(mpp_rot_arg), " rotation=%d", dec_rot);
+            }
+            vflip[0] = '\0';
+            if (dec_rot != 0 && !has_mpp_rot && has_gst_factory("videoflip")) {
+                const char *dir = (dec_rot == 90) ? "90r" : (dec_rot == 180) ? "180" : "90l";
+                snprintf(vflip, sizeof(vflip), "videoflip video-direction=%s ! ", dir);
             }
             if (g_w.use_wayland) {
                 n = snprintf(desc, sizeof(desc),
                              "filesrc location=\"%s\" ! %s ! mppvideodec%s ! "
-                             "%svideorate ! %s"
+                             "%s%svideorate ! %s"
                              "waylandsink name=vsink%s sync=true max-lateness=%d",
-                             loc1, parser, mpp_rot_arg, vpre, vpost,
+                             loc1, parser, mpp_rot_arg, vflip, vpre, vpost,
                              wl_rotate_arg(), PB2_MAX_LATENESS);
             } else {
                 n = snprintf(desc, sizeof(desc),
                              "filesrc location=\"%s\" ! %s ! mppvideodec%s ! "
-                             "%svideorate ! %s"
+                             "%s%svideorate ! %s"
                              "kmssink name=vsink %sdriver-name=rockchip sync=true "
                              "max-lateness=%d qos=true %s %s render-rectangle=%s",
-                             loc1, parser, mpp_rot_arg, vpre, vpost, kms_plane_arg(),
+                             loc1, parser, mpp_rot_arg, vflip, vpre, vpost, kms_plane_arg(),
                              PB2_MAX_LATENESS, far_s, skip_s, g_w.rect);
             }
             g_w.vbranch = 1; /* 固定分支，不走 pad-added */
@@ -4563,7 +4604,7 @@ static void do_open(pb2_open_req_t *req) {
     g_w.use_wayland = 0;
     g_w.wl_display = NULL;
     g_w.wl_surface = NULL;
-    if (init_wayland_overlay_api()) {
+    if (req->video != 0 && init_wayland_overlay_api()) {
         void *wld = g_wl_api.get_wl_display();
         void *wls = g_wl_api.get_wl_surface();
         if (wld && wls) {
@@ -4576,6 +4617,8 @@ static void do_open(pb2_open_req_t *req) {
             pb2_logf("OPEN waylandsink enabled: disp=%p surf=%p wl_rect=(%d,%d,%d,%d)",
                      wld, wls, g_w.wl_x, g_w.wl_y, g_w.wl_w, g_w.wl_h);
         }
+    } else if (req->video == 0) {
+        pb2_logf("OPEN audio-only mode (video=0)");
     }
     /*
      * 【平面兜底重试】上一次 OPEN 已经判定「显式平面不可用」。这次不再用它，
@@ -4877,6 +4920,7 @@ static void do_open(pb2_open_req_t *req) {
         long long t_gate = pb2_now_ms();
         long long gate_ms = g_w.adev[0] ? PB2_START_GATE_TIMEOUT_BT_MS
                               : PB2_START_GATE_TIMEOUT_MS;
+        int want_video = (req->video != 0) ? 1 : 0;
         int want_audio = req->audio ? 1 : 0;
         int ready = 0;
         int gate_err = 0;             /* 1 = 门内读到 bus ERROR，提前中止 */
@@ -4902,9 +4946,9 @@ static void do_open(pb2_open_req_t *req) {
              * 而画面卡住追赶 → 用户感知「加载卡一下但耳机已经有声音了」）。
              * gst_element_get_state(..., 0) 非阻塞检查 bin 是否已达 PAUSED（内部 sink
              * 已拿到首个解码帧 / 首个 PCM 缓冲），两路都就绪再一起切 PLAYING。 */
-            int v_ok = 0;
+            int v_ok = want_video ? 0 : 1;
             int a_ok = want_audio ? 0 : 1;
-            if (g_w.vbranch && g_w.vsink &&
+            if (want_video && g_w.vbranch && g_w.vsink &&
                 atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed) > 0) {
                 GstState vcur = GST_STATE_NULL, vpend = GST_STATE_NULL;
                 GstStateChangeReturn vsr = gst_element_get_state(g_w.vsink, &vcur, &vpend, 0);
@@ -5008,9 +5052,10 @@ static void do_open(pb2_open_req_t *req) {
              * 因此：只要「视频分支有帧 + 音频分支就绪（或本来就不要音频）+
              * 状态机不是往 NULL/READY 退」就认可它，并明确打点。
              */
+            int want_v = (req->video != 0) ? 1 : 0;
             int want_a = req->audio ? 1 : 0;
-            int v_ok = g_w.vbranch &&
-                       atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed) > 0;
+            int v_ok = !want_v || (g_w.vbranch &&
+                       atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed) > 0);
             int a_ok = g_w.abranch || !want_a;
             int heading_playing = (cur == GST_STATE_PLAYING) ||
                                   (pend == GST_STATE_PLAYING) ||
@@ -5142,8 +5187,9 @@ static void do_seek(long long target_ms) {
                  target_ms);
         /* 恢复源：没有可用源就先开一个（上次失败可能连 src 都关了） */
         if (!g_w.src_ready) {
-            if (pb2_src_open(&g_w.src, g_w.req->input, g_w.req->input2, g_w.req->userAgent,
-                             g_w.req->referer, target_ms, g_w.req->durationMs) != 0) {
+            int audio_only = (g_w.req->video == 0) ? 1 : 0;
+            if (pb2_src_open_ex(&g_w.src, g_w.req->input, g_w.req->input2, g_w.req->userAgent,
+                                g_w.req->referer, target_ms, g_w.req->durationMs, audio_only) != 0) {
                 pb2_logf("SEEK self-heal: src open failed -> error");
                 pb2_stats_patch_error(&g_w.stats, PB2_E_SEEK, "seek: self-heal src open failed");
                 pb2_stats_patch_state(&g_w.stats, PB2_STATE_ERROR);
@@ -5229,9 +5275,10 @@ static void do_seek(long long target_ms) {
         if (g_w.req) g_w.req->startMs = (int)clamped;
         {
             long long ts = pb2_now_ms();
-            if (!g_w.req || pb2_src_open(&g_w.src, g_w.req->input, g_w.req->input2,
-                                         g_w.req->userAgent, g_w.req->referer, clamped,
-                                         g_w.req->durationMs) != 0) {
+            int audio_only = (g_w.req && g_w.req->video == 0) ? 1 : 0;
+            if (!g_w.req || pb2_src_open_ex(&g_w.src, g_w.req->input, g_w.req->input2,
+                                            g_w.req->userAgent, g_w.req->referer, clamped,
+                                            g_w.req->durationMs, audio_only) != 0) {
                 pb2_logf("seek: new src open failed +%lldms", pb2_now_ms() - ts);
                 if (had_old) pb2_src_close(&old);
                 teardown_pipeline();
@@ -5906,7 +5953,7 @@ static void check_plane(void) {
     if (now - g_w.last_plane_ms < PB2_PLANE_TICK_MS) return;
     g_w.last_plane_ms = now;
 
-    if (g_w.use_wayland) {
+    if (g_w.use_wayland || (g_w.req && g_w.req->video == 0)) {
         g_w.plane_lost_streak = 0;
         pb2_stats_patch_plane(&g_w.stats, 1, 0);
         return;
@@ -6014,9 +6061,10 @@ static void check_first_frame(void) {
                 teardown_pipeline();
                 pb2_src_close(&g_w.src); /* 关掉死源的 FIFO/句柄，日志见 reap */
                 g_w.src_ready = 0;
-                if (pb2_src_open(&g_w.src, g_w.req->input, g_w.req->input2,
-                                 g_w.req->userAgent, g_w.req->referer, g_w.base_ms,
-                                 g_w.req->durationMs) == 0) {
+                int audio_only = (g_w.req->video == 0) ? 1 : 0;
+                if (pb2_src_open_ex(&g_w.src, g_w.req->input, g_w.req->input2,
+                                    g_w.req->userAgent, g_w.req->referer, g_w.base_ms,
+                                    g_w.req->durationMs, audio_only) == 0) {
                     g_w.src_ready = 1;
                     if (build_pipeline(g_w.req, 1) == 0) {
                         gst_element_set_state(g_w.pipe, GST_STATE_PLAYING);
@@ -6077,7 +6125,8 @@ static void check_first_frame(void) {
      * 就是已知故障，无需等更久。比「固定等 N 秒」更可靠：
      * 不会因为某些片源首帧硬解慢就误重试。
      */
-    if (g_w.seek_frame_retries < 1 &&
+    if ((!g_w.req || g_w.req->video != 0) &&
+        g_w.seek_frame_retries < 1 &&
         g_w.seek_issue_ms > 0 && !g_w.seek_frame_reported &&
         g_w.vbranch_ready_ms > 0 && now - g_w.vbranch_ready_ms > 1500 &&
         !g_w.vsrc_logged &&
@@ -6104,7 +6153,8 @@ static void check_first_frame(void) {
      * 与上面 seek 重试的区别：那个针对「demuxer 不推 buffer」（vsrc_logged=0），
      * 这个针对「显式平面不可用」，两者可以叠加，各自只做一次。
      */
-    if (!g_w.plane_fallback_done && g_w.kms_plane_id > 0 &&
+    if ((!g_w.req || g_w.req->video != 0) &&
+        !g_w.plane_fallback_done && g_w.kms_plane_id > 0 &&
         g_w.frame_epoch_ms > 0 && now - g_w.frame_epoch_ms >= 4000) {
         g_w.plane_fallback_done = 1;
         pb2_logf("first frame: none in %lldms with plane-id=%d -> fallback to auto plane",
@@ -6214,7 +6264,10 @@ static void check_audio_stall(void) {
     now = pb2_now_ms();
     ab = atomic_load_explicit(&g_w.probe.abytes, memory_order_relaxed);
     fr = atomic_load_explicit(&g_w.probe.frames, memory_order_relaxed);
-    seen = g_w.first_frame_ms > 0 ? now - g_w.first_frame_ms : -1;
+    int want_video = (!g_w.req || g_w.req->video != 0) ? 1 : 0;
+    seen = want_video
+        ? (g_w.first_frame_ms > 0 ? now - g_w.first_frame_ms : -1)
+        : (g_w.audio_epoch_ms > 0 ? now - g_w.audio_epoch_ms : (g_w.t_start > 0 ? now - g_w.t_start : -1));
 
     /*
      * ① 音频分支根本没建起来（abranch=0）。
@@ -6227,11 +6280,11 @@ static void check_audio_stall(void) {
      * 偶发 403/超时，ffmpeg 的可选映射静默丢掉音轨，画面一切正常。
      */
     if (!g_w.abranch) {
-        int want2 = g_w.req->input2 && g_w.req->input2[0];
+        int want2 = (g_w.req->input2 && g_w.req->input2[0]) || !want_video;
         if (!want2) return;                   /* 没有音轨的文件，不折腾 */
         if (g_w.audio_heals >= PB2_AUDIO_HEALS) return;
         if (seen < 0 || seen < PB2_AUDIO_START_GRACE_MS) return;
-        if (fr < (unsigned long long)PB2_AUDIO_START_FRAMES) return;
+        if (want_video && fr < (unsigned long long)PB2_AUDIO_START_FRAMES) return;
 
         g_w.audio_heals++;
         pb2_logf("audio missing: no audio branch %lldms after first frame "
@@ -6257,21 +6310,12 @@ static void check_audio_stall(void) {
      */
     if (ab == 0) {
         /*
-         * 【3.6.2 收窄范围：只救 DASH 双输入】
-         *
-         * 单文件（durl/自检页的 html5 取流）里「0 音频字节」有两种可能：
-         *   a) 这个文件本来就没有音轨（B 站某些稿件就是这样）；
-         *   b) 真的有音轨但解码链坏了。
-         * 两者在 native 侧无法区分，而重建对 (a) 毫无意义，还会在重建瞬间
-         * 让状态机短暂进入 OPENING/ERROR —— 真机自检页那次「起播 ok，5s 后
-         * 播放错误」正是重建窗口里被读到的暂态。
-         * 用户报的「概率性没声音」全部来自 DASH（音频是独立 URL，偶发 403/超时，
-         * ffmpeg 的可选映射静默丢轨），所以这里只对 input2 非空的会话自愈。
+         * 【3.6.2 收窄范围：只救 DASH 双输入（及纯音频息屏模式）】
          */
-        if (!(g_w.req->input2 && g_w.req->input2[0])) return;
+        if (want_video && !(g_w.req->input2 && g_w.req->input2[0])) return;
         if (g_w.audio_heals >= PB2_AUDIO_HEALS) return;
         if (seen < 0 || seen < PB2_AUDIO_START_GRACE_MS) return;
-        if (fr < (unsigned long long)PB2_AUDIO_START_FRAMES) return;
+        if (want_video && fr < (unsigned long long)PB2_AUDIO_START_FRAMES) return;
         g_w.audio_heals++;
         pb2_logf("audio missing: branch ready but 0 audio bytes after %lldms "
                  "(video %llu frames) -> rebuild pipeline at %lldms (heal %d/%d)",
@@ -6305,8 +6349,8 @@ static void check_audio_stall(void) {
     }
     if (now - g_w.audio_stall_ms < PB2_AUDIO_STALL_MS) return;
 
-    /* 视频同期必须还在动，否则是整体卡死，不归这里管 */
-    if (fr - g_w.audio_stall_frames0 < (unsigned long long)PB2_AUDIO_STALL_FRAMES) return;
+    /* 视频同期必须还在动（纯音频模式下不检查视频帧），否则是整体卡死，不归这里管 */
+    if (want_video && fr - g_w.audio_stall_frames0 < (unsigned long long)PB2_AUDIO_STALL_FRAMES) return;
 
     g_w.audio_stall_heals++;
     pb2_logf("audio stall: abytes frozen %llu for %lldms while video advanced "

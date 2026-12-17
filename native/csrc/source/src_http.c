@@ -636,11 +636,22 @@ static pid_t spawn_ffmpeg(const char *fifo, const char *input, const char *input
 
 int pb2_src_open(pb2_src_t *s, const char *input, const char *input2, const char *ua,
                  const char *ref, long long baseMs, long long durationMs) {
+    return pb2_src_open_ex(s, input, input2, ua, ref, baseMs, durationMs, 0);
+}
+
+int pb2_src_open_ex(pb2_src_t *s, const char *input, const char *input2, const char *ua,
+                    const char *ref, long long baseMs, long long durationMs, int audio_only) {
     if (!s || !input || !input[0]) return -1;
     memset(s, 0, sizeof(*s));
     s->hold_fd = -1;
     s->hold_fd2 = -1;
     s->baseMs = baseMs < 0 ? 0 : baseMs;
+
+    if (audio_only && input2 && input2[0]) {
+        /* 息屏纯音频模式：DASH 直接只拉第二路音频流，省去视频下载带宽。 */
+        input = input2;
+        input2 = NULL;
+    }
 
     if (!is_http(input)) {
         /*
@@ -651,7 +662,7 @@ int pb2_src_open(pb2_src_t *s, const char *input, const char *input2, const char
          * 双本地文件（测试用）走两个 filesrc，location2 非空。
          */
         snprintf(s->location, sizeof(s->location), "%s", input);
-        if (input2 && input2[0] && !is_http(input2)) {
+        if (!audio_only && input2 && input2[0] && !is_http(input2)) {
             snprintf(s->location2, sizeof(s->location2), "%s", input2);
         }
         s->is_http = 0;
@@ -663,7 +674,7 @@ int pb2_src_open(pb2_src_t *s, const char *input, const char *input2, const char
 
     ensure_dir();
 
-    if (input2 && input2[0]) {
+    if (!audio_only && input2 && input2[0]) {
         /* ---------- 单 FIFO + 单 ffmpeg 双输入（B 站 DASH，方案 A） ----------
          *
          * 视频、音频两个 URL 交给**同一个** ffmpeg、同一条 FIFO、GStreamer 侧
@@ -702,13 +713,14 @@ int pb2_src_open(pb2_src_t *s, const char *input, const char *input2, const char
         return 0;
     }
 
-    /* ---------- 单 FIFO（源自带音轨，或只有视频轨） ---------- */
+    /* ---------- 单 FIFO（源自带音轨，或纯音频息屏模式） ---------- */
     snprintf(s->fifo, sizeof(s->fifo), "%s/pb2-%d-%d.fifo", PB2_SRC_DIR, (int)getpid(),
              ++g_seq);
     s->hold_fd = make_fifo(s->fifo, sizeof(s->fifo));
     if (s->hold_fd < 0) return -1;
 
-    s->pid = spawn_ffmpeg(s->fifo, input, NULL, ua, ref, s->baseMs, durationMs, MAP_BOTH, NULL);
+    s->pid = spawn_ffmpeg(s->fifo, input, NULL, ua, ref, s->baseMs, durationMs,
+                          audio_only ? MAP_AUDIO : MAP_BOTH, NULL);
     if (s->pid <= 0) {
         close(s->hold_fd);
         s->hold_fd = -1;
@@ -720,7 +732,8 @@ int pb2_src_open(pb2_src_t *s, const char *input, const char *input2, const char
     snprintf(s->location, sizeof(s->location), "%s", s->fifo);
     s->is_http = 1;
     s->active = 1;
-    pb2_logf("src: single fifo %s base=%lldms", s->fifo, s->baseMs);
+    pb2_logf("src: single fifo %s base=%lldms audio_only=%d", s->fifo, s->baseMs,
+             audio_only ? 1 : 0);
     return 0;
 }
 

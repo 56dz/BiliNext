@@ -1,7 +1,9 @@
 #include "clock.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -78,6 +80,34 @@ int pb2_screen_off(void) {
     if (pb2_read_small_file(PB2_BRIGHTNESS_PATH, buf, sizeof(buf)) > 0) {
         int br = atoi(buf);
         if (br > 0) return br <= PB2_BRIGHT_OFF_MAX ? 1 : 0;
+    }
+
+    /* 3) 兼容其它背光节点名（如 pwm-backlight / backlight0） */
+    {
+        DIR *dir = opendir("/sys/class/backlight");
+        if (dir) {
+            struct dirent *ent;
+            while ((ent = readdir(dir)) != NULL) {
+                char p[256];
+                if (ent->d_name[0] == '.') continue;
+                snprintf(p, sizeof(p), "/sys/class/backlight/%s/bl_power", ent->d_name);
+                if (pb2_read_small_file(p, buf, sizeof(buf)) > 0) {
+                    closedir(dir);
+                    if (buf[0] == '0') return 0;
+                    if (buf[0] >= '1' && buf[0] <= '9') return 1;
+                    return -1;
+                }
+                snprintf(p, sizeof(p), "/sys/class/backlight/%s/brightness", ent->d_name);
+                if (pb2_read_small_file(p, buf, sizeof(buf)) > 0) {
+                    int br = atoi(buf);
+                    if (br > 0) {
+                        closedir(dir);
+                        return br <= PB2_BRIGHT_OFF_MAX ? 1 : 0;
+                    }
+                }
+            }
+            closedir(dir);
+        }
     }
 
     return -1;

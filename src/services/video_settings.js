@@ -106,7 +106,8 @@ export const DEFAULT_VIDEO_SETTINGS = {
   playerMode: 'builtin',
   videoQuality: '720p60',
   liveQuality: '720p60',
-  autoRotatePortrait: true
+  autoRotatePortrait: true,
+  screenOffPlay: false
 };
 
 /* v1 → v2 迁移：老记录是 videoQuality('auto'|'1080p'|'720p'|'480p'|'360p')
@@ -152,7 +153,10 @@ function migrateLegacy(raw) {
     liveQuality: l || DEFAULT_VIDEO_SETTINGS.liveQuality,
     autoRotatePortrait: typeof raw.autoRotatePortrait === 'boolean'
       ? raw.autoRotatePortrait
-      : DEFAULT_VIDEO_SETTINGS.autoRotatePortrait
+      : DEFAULT_VIDEO_SETTINGS.autoRotatePortrait,
+    screenOffPlay: typeof raw.screenOffPlay === 'boolean'
+      ? raw.screenOffPlay
+      : DEFAULT_VIDEO_SETTINGS.screenOffPlay
   };
 }
 
@@ -175,7 +179,10 @@ export function normalizeVideoSettings(raw) {
                           DEFAULT_VIDEO_SETTINGS.liveQuality).id,
     autoRotatePortrait: typeof src.autoRotatePortrait === 'boolean'
       ? src.autoRotatePortrait
-      : DEFAULT_VIDEO_SETTINGS.autoRotatePortrait
+      : DEFAULT_VIDEO_SETTINGS.autoRotatePortrait,
+    screenOffPlay: typeof src.screenOffPlay === 'boolean'
+      ? src.screenOffPlay
+      : DEFAULT_VIDEO_SETTINGS.screenOffPlay
   };
 }
 
@@ -264,4 +271,12 @@ export function isAutoRotatePortrait(settings) {
 
 export function autoRotatePortraitLabel(settings) {
   return isAutoRotatePortrait(settings) ? '开启' : '关闭';
+}
+
+export function isScreenOffPlay(settings) {
+  return normalizeVideoSettings(settings).screenOffPlay === true;
+}
+
+export function screenOffPlayLabel(settings) {
+  return isScreenOffPlay(settings) ? '开启' : '关闭';
 }

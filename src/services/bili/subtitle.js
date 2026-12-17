@@ -357,6 +357,46 @@ export function cueAt(cues, posMs) {
   return p < c.toMs ? c.text : '';
 }
 
+/* 音频播放界面中间多行滚动字幕窗口：
+ * 返回 { activeIndex, lines: [{ index, fromMs, toMs, text, active }] }。
+ * 若当前时间落在句间空白，pivot 指向下一句（active=false），避免界面闪烁空白。 */
+export function subtitleLinesAt(cues, posMs, beforeCount, afterCount) {
+  const list = Array.isArray(cues) ? cues : [];
+  if (!list.length) return { activeIndex: -1, lines: [] };
+  const p = Math.max(0, Math.floor(Number(posMs) || 0));
+  const before = Math.max(0, Math.floor(Number(beforeCount) || 0));
+  const after = Math.max(0, Math.floor(Number(afterCount) || 0));
+  let lo = 0;
+  let hi = list.length - 1;
+  let idx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].fromMs <= p) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const hasActive = idx >= 0 && p < list[idx].toMs;
+  const activeIndex = hasActive ? idx : -1;
+  const pivot = hasActive ? idx : (idx >= 0 ? Math.min(list.length - 1, idx + 1) : 0);
+  const start = Math.max(0, pivot - before);
+  const end = Math.min(list.length, pivot + 1 + after);
+  const lines = [];
+  for (let i = start; i < end; i++) {
+    const c = list[i];
+    lines.push({
+      index: i,
+      fromMs: c.fromMs,
+      toMs: c.toMs,
+      text: c.text,
+      active: i === activeIndex
+    });
+  }
+  return { activeIndex: activeIndex, lines: lines };
+}
+
 /* client.getRawJson 由 client.js 提供（字幕 JSON 没有 code 字段）。
  * → { ok:true, cues, count } | { ok:false, stage, message } */
 export async function fetchSubtitleCues(client, rawUrl) {

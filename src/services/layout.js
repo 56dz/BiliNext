@@ -92,12 +92,14 @@ export function buildLayout(width, height) {
   const rowH = thumbH + 40; // 封面 + 标题两行 + 元信息（与 3.5.5 的卡片高度一致）
 
   // ---------- 播放态 ----------
+  // 视频播放区右移到全屏居中的水平位置：(W - mid) / 2，给左栏按钮留出更充裕宽度并同步收窄右栏。
+  // 960x266: left=244, mid=473, right=243；936x280: left=219, mid=498, right=219。
   const sendW = SEND_W;
   const backW = BACK_W;
-  const left = round((213 * W) / BASE.width);
-  const rightMin = round((232 * W) / BASE.width);
+  const sideMin = round((200 * W) / BASE.width);
   const midIdeal = round((H * 16) / 9);
-  const mid = clamp(midIdeal, 320, Math.max(320, W - left - rightMin));
+  const mid = clamp(midIdeal, 320, Math.max(320, W - sideMin * 2));
+  const left = clamp(round((W - mid) / 2), sideMin, Math.max(sideMin, W - mid - sideMin));
   const right = Math.max(0, W - left - mid);
   const videoH = Math.max(80, H);
   const barH = 0;
@@ -335,8 +337,8 @@ export function layoutStyles(L) {
      * 输入框 191 + 发送 57 + 间距 ≈ 271 → 发送键整个落在屏幕外，点不到。 */
     rightInner: { width: px(Math.max(120, L.play.right - 16)) },
     rightScroll: { width: px(L.play.right) },
-    pinBox: { width: px(Math.max(80, L.play.right - 16 - (L.play.sendW || SEND_W) - 6)), height: px(Math.max(18, L.play.rightInputH - 4)) },
-    pinText: { width: px(Math.max(60, L.play.right - 16 - (L.play.sendW || SEND_W) - 6 - 14)) },
+    pinBox: { width: px(Math.max(80, L.play.right - 16 - (L.play.sendW || SEND_W) - 8)), height: px(Math.max(18, L.play.rightInputH - 4)) },
+    pinText: { width: px(Math.max(60, L.play.right - 16 - (L.play.sendW || SEND_W) - 8 - 14)) },
     pinSend: { width: px(L.play.sendW || SEND_W), height: px(Math.max(18, L.play.rightInputH - 4)) },
     /* 左列返回键：放大到 44x30（原 29x25，用户反馈太小） */
     pback: { width: px(L.play.backW || BACK_W), height: px(BACK_H) },

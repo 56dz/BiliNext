@@ -666,7 +666,7 @@
  * 「半透明白 + 圆角 + 细边框」叠在深底上模拟毛玻璃的雾面观感。
  * 视频区不能用玻璃底（会盖掉 KMS 平面），所以只有信息卡/按钮/评论卡/输入框用。 */
 .pleft {
-  width: 22.1875vw;
+  width: 25.4167vw;
   height: 100vh;
   flex-direction: column;
   background-color: #0B0D12;
@@ -690,7 +690,7 @@
 
 /* 左列上：返回 + 标题 + UP 主 + 简介 */
 .pleft-info {
-  width: 22.1875vw;
+  width: 25.4167vw;
   height: 59.3985vh;
   flex-direction: column;
   padding-left: 10px;
@@ -758,7 +758,7 @@
 
 .ptitle {
   margin-top: 4px;
-  width: 20.1042vw;
+  align-self: stretch;
   height: 12.782vh;
   font-size: 1.3542vw;
   font-weight: 600;
@@ -780,7 +780,7 @@
 /* 【3.5.32】作者行：头像 + 昵称 + 发布时间，外套一圈圆角边框盒。 */
 .pup-row {
   margin-top: 1.1278vh;
-  width: 20.1042vw;
+  align-self: stretch;
   padding-left: 0.625vw;
   padding-right: 0.625vw;
   padding-top: 0.7519vh;
@@ -808,7 +808,7 @@
 /* 视频缓存长条下载按钮（位于作者头像名称下方） */
 .pdl-btn {
   margin-top: 1.5038vh;
-  width: 20.1042vw;
+  align-self: stretch;
   height: 9.0226vh;
   border-radius: 0.8333vw;
   border-width: 1px;
@@ -823,7 +823,7 @@
 }
 
 .pdl-track {
-  width: 20.1042vw;
+  align-self: stretch;
   height: 8.2707vh;
   flex-direction: row;
   align-items: center;
@@ -835,7 +835,7 @@
 }
 
 .pdl-label {
-  width: 20.1042vw;
+  align-self: stretch;
   justify-content: center;
   align-items: center;
   background-color: rgba(0, 0, 0, 0);
@@ -859,7 +859,7 @@
  * 颜色用品牌粉：这些是"正在进行/出事了"的状态字，必须比简介灰更显眼。 */
 .pnote {
   margin-top: 0px;
-  width: 20.1042vw;
+  align-self: stretch;
   height: 6.015vh;
   font-size: 1.0417vw;
   color: @accent;
@@ -882,7 +882,7 @@
  * 底色用导航栏色：这一段是 UI 像素，统一成 @nav-background 才不会看出
  * 「这里挖了一条」。 */
 .pleft-ctrl {
-  width: 22.1875vw;
+  width: 25.4167vw;
   height: 12.782vh;
   flex-direction: row;
   align-items: center;
@@ -933,7 +933,7 @@
 }
 
 .pleft-btns {
-  width: 22.1875vw;
+  width: 25.4167vw;
   height: 27.8195vh;
   flex-direction: row;
   align-items: center;
@@ -943,7 +943,9 @@
 }
 
 .pbtn {
-  width: 6.7708vw;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
   height: 6.4583vw;
   margin-left: 0.2083vw;
   margin-right: 0.2083vw;
@@ -965,7 +967,7 @@
 
 .pbtn-count {
   margin-top: 0.7519vh;
-  width: 6.25vw;
+  align-self: stretch;
   height: 4.5113vh;
   font-size: 0.9375vw;
   color: @text-color-dim;
@@ -975,7 +977,7 @@
 
 .pbtn-count-on {
   margin-top: 0.7519vh;
-  width: 6.25vw;
+  align-self: stretch;
   height: 4.5113vh;
   font-size: 0.9375vw;
   font-weight: 600;
@@ -986,7 +988,7 @@
 
 /* 中列：视频 + 进度条 */
 .pmid {
-  width: 48.8542vw;
+  width: 49.2708vw;
   height: 100vh;
   flex-direction: column;
   /* 这里**故意不给底色**。中列左右那两条信箱黑（16:9 画面比列窄时露出来的部分）
@@ -1225,14 +1227,14 @@
 
 /* 右列：评论 + 输入框 */
 .pright {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 100vh;
   flex-direction: column;
   background-color: #0B0D12;
 }
 
 .pright-body {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 90.2256vh;
 }
 
@@ -1399,14 +1401,14 @@
  * 背景必须不透明（@nav-background，与 .pright 一致）—— holeVisible 时根节点是
  * .page-live（透明背景），没有这层就会把上一屏的 fb 残留像素透出来。 */
 .pright-fill {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 100vh;
   background-color: #0B0D12;
 }
 
 /* 右下输入框（雾化玻璃）：输入区 + 发送按钮 */
 .pinput {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 9.7744vh;
   flex-direction: row;
   align-items: center;
@@ -1415,7 +1417,7 @@
 }
 
 .pinput-box {
-  width: 20.4167vw;
+  width: 17.3958vw;
   height: 9.0226vh;
   border-radius: 0.8333vw;
   border-width: 1px;
@@ -1431,7 +1433,7 @@
 }
 
 .pinput-ph {
-  width: 18.75vw;
+  width: 15.9375vw;
   font-size: 1.0417vw;
   color: @text-color-dim;
   lines: 1;
@@ -1439,7 +1441,7 @@
 }
 
 .pinput-text {
-  width: 18.75vw;
+  width: 15.9375vw;
   font-size: 1.0417vw;
   color: @text-color;
   lines: 1;
@@ -1493,7 +1495,7 @@
    系列（三态标签 + 推荐卡）全部删除。
    v4 手绘布局（m11950）：右列收窄到 278（原 448），下面的子块宽度一并改。 */
 .side {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 100vh;
   flex-direction: column;
   background-color: @nav-background;
@@ -1503,7 +1505,7 @@
    磨砂玻璃（用户要求 m06919-6）：半透明白 + 圆角 + 细边框。
    falcon 没有 backdrop-filter，用 rgba 白叠在深底上模拟毛玻璃的「雾面」观感。 */
 .fav-head {
-  width: 27.2917vw;
+  width: 23.6458vw;
   height: 15.0376vh;
   margin-left: 0.8333vw;
   margin-top: 2.2556vh;
@@ -1552,13 +1554,13 @@
 }
 
 .side-body {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 82.7068vh;
 }
 
 /* 无标签栏时的满高正文（评论区默认态：266 - 底部 feedback 行 24 ≈ 232） */
 .side-body-full {
-  width: 28.9583vw;
+  width: 25.3125vw;
   height: 87.218vh;
 }
 
@@ -1570,7 +1572,7 @@
  *    同特异性下 falcon 取**先定义**的那条，背景色永远是 .favrow 的。
  * 所以这里两条规则各自完整、类名互斥，模板里二选一挂（选中态用 .favrow-sel）。 */
 .favrow {
-  width: 27.2917vw;
+  width: 23.6458vw;
   height: 15.7895vh;
   margin-left: 0.8333vw;
   margin-top: 3.0075vh;
@@ -1587,7 +1589,7 @@
 
 /* 已加入该收藏夹：整行变品牌粉（用户要求 m09254 的「点击后变粉」反馈） */
 .favrow-sel {
-  width: 27.2917vw;
+  width: 23.6458vw;
   height: 15.7895vh;
   margin-left: 0.8333vw;
   margin-top: 3.0075vh;
@@ -1640,7 +1642,7 @@
 }
 
 .side-status {
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   margin-top: 3.7594vh;
   margin-bottom: 3.0075vh;
@@ -1653,7 +1655,7 @@
 /* 右栏滚动容器（评论区 / 收藏夹共用）：高度由父容器 flex 撑满，
    因为两态父高不同（收藏夹 220 = 266 − 顶部 46；评论区 232） */
 .side-scroll {
-  width: 28.9583vw;
+  width: 25.3125vw;
   flex-grow: 1;
   flex-shrink: 1;
   flex-basis: 0px;
@@ -1661,7 +1663,7 @@
 
 /* 右栏写评论行（比全屏面板窄：448 - 左右 8） */
 .sc-writeline {
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   margin-top: 1.5038vh;
   flex-direction: row;
@@ -1682,7 +1684,7 @@
 /* 右列底部一行反馈（点赞/投币/收藏结果、播放提示）。
    v4 手绘布局：右列 266 = 评论 226 + 反馈 14 + 输入框 26。 */
 .side-foot {
-  width: 27.2917vw;
+  width: 23.6458vw;
   height: 5.2632vh;
   margin-left: 0.8333vw;
   font-size: 0.9375vw;
@@ -1777,9 +1779,9 @@
   text-align: center;
 }
 
-/* ---------- 图文右侧评论侧栏（274px 宽，与视频播放页评论区同款）---------- */
+/* ---------- 图文右侧评论侧栏（与视频播放页评论区同款）---------- */
 .comments-col {
-  width: 28.5417vw;
+  width: 25.3125vw;
   height: 100vh;
   flex-direction: column;
   background-color: @nav-background;
@@ -1788,7 +1790,7 @@
 }
 
 .comments-head {
-  width: 26.875vw;
+  width: 23.6458vw;
   height: 11.2782vh;
   margin-bottom: 1.5038vh;
   flex-direction: row;
@@ -1831,7 +1833,7 @@
 }
 
 .reply-writeline {
-  width: 26.875vw;
+  width: 23.6458vw;
   margin-bottom: 1.1278vh;
   flex-direction: row;
   align-items: center;
@@ -1887,7 +1889,7 @@
 
 /* 448 右栏专用：给左右各 8 的留白 */
 .reply-block-n {
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   margin-top: 1.1278vh;
   border-bottom-width: 1px;
@@ -1948,6 +1950,8 @@
 }
 
 .reply-more {
+  margin-left: 0.8333vw;
+  margin-right: 0.8333vw;
   margin-top: 3.0075vh;
   margin-bottom: 3.0075vh;
   height: 9.0226vh;
@@ -2014,7 +2018,7 @@
 /* 简介块（用户 m02342-2：搬到右列评论区上方，默认 4 行，点击展开全文，
  * 随评论区一起滑动）。整块在 scroller 里，所以不需要自己滚动。 */
 .desc-box {
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   margin-top: 1.5038vh;
   padding-left: 0.8333vw;
@@ -2079,7 +2083,7 @@
 
 .rv-head {
   margin-top: 1.5038vh;
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   flex-direction: row;
   align-items: center;
@@ -2118,7 +2122,7 @@
  * 它与列表态的 .reply-msg（lines:3）是两个类，互不影响。 */
 .rv-msg {
   margin-top: 1.5038vh;
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   font-size: 1.1458vw;
   line-height: 1.6667vw;
@@ -2713,7 +2717,7 @@
 }
 
 .ip-choice {
-  width: 27.2917vw;
+  width: 23.6458vw;
   min-height: 13.5338vh;
   margin-left: 0.8333vw;
   margin-top: 2.2556vh;
@@ -2730,7 +2734,7 @@
 /* 两条规则各自完整、类名互斥：falcon 的等价特异性靠源码顺序决胜，
    同时命中两条时后写的会被先写的盖掉（见 .favrow 的长注释）。 */
 .ip-choice-def {
-  width: 27.2917vw;
+  width: 23.6458vw;
   min-height: 13.5338vh;
   margin-left: 0.8333vw;
   margin-top: 2.2556vh;
@@ -2778,7 +2782,7 @@
 }
 
 .ip-status {
-  width: 27.2917vw;
+  width: 23.6458vw;
   margin-left: 0.8333vw;
   margin-top: 3.0075vh;
   font-size: 1.1458vw;
@@ -5579,6 +5583,314 @@
 .pt-send-t {
   font-size: 1.1458vw;
   line-height: 1.5625vw;
+  font-weight: 700;
+  color: #FFFFFF;
+  lines: 1;
+}
+
+/* ==================== 后台播放开关（「听」胶囊拨片） ==================== */
+.listen-sw {
+  width: 3.75vw;
+  height: 2.2917vw;
+  margin-left: 0.5208vw;
+  padding-left: 2px;
+  padding-right: 2px;
+  border-radius: 1.1458vw;
+  border-width: 2px;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  flex-grow: 0;
+}
+
+.listen-sw:active {
+  opacity: 0.78;
+}
+
+.listen-sw-thumb {
+  width: 1.5625vw;
+  height: 1.5625vw;
+  border-radius: 0.7813vw;
+  background-color: #FFFFFF;
+  align-items: center;
+  justify-content: center;
+}
+
+.listen-sw-t {
+  font-size: 0.9375vw;
+  line-height: 1.1458vw;
+  font-weight: 700;
+  text-align: center;
+  lines: 1;
+}
+
+/* ==================== 音频播放界面（字幕区 + 控栏 + 复用底部进度条） ==================== */
+.audio-stage {
+  flex-direction: column;
+  background-color: #0E1118;
+}
+
+.audio-cc-wrap {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
+  padding-left: 1.4583vw;
+  padding-right: 1.4583vw;
+  padding-top: 0.625vw;
+  padding-bottom: 0.4167vw;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+.audio-cc-line {
+  align-self: stretch;
+  text-align: center;
+  margin-top: 0.3125vw;
+  margin-bottom: 0.3125vw;
+}
+
+.audio-cc-line-on {
+  font-size: 1.7708vw;
+  line-height: 2.3958vw;
+  font-weight: 700;
+  color: #FFFFFF;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+
+.audio-cc-line-dim {
+  font-size: 1.3542vw;
+  line-height: 1.875vw;
+  font-weight: 400;
+  color: #8A94A6;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+
+.audio-cc-empty {
+  font-size: 1.3542vw;
+  line-height: 1.875vw;
+  color: #8A94A6;
+  text-align: center;
+  lines: 2;
+}
+
+.audio-ctrl-bar {
+  height: 3.5417vw;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.audio-ctrl-status {
+  font-size: 1.1458vw;
+  line-height: 1.5625vw;
+  lines: 1;
+  text-overflow: ellipsis;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
+}
+
+.audio-timer-btn {
+  height: 2.5vw;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  margin-left: 0.8333vw;
+  border-radius: 1.25vw;
+  border-width: 1px;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.audio-timer-btn:active {
+  opacity: 0.72;
+}
+
+.audio-timer-t {
+  font-size: 1.1458vw;
+  line-height: 1.4583vw;
+  font-weight: 600;
+  lines: 1;
+}
+
+/* ==================== 定时关闭（右栏 / 竖屏底栏滚筒时间选择器） ==================== */
+.sleep-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  border-bottom-width: 1px;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.sleep-head-l {
+  flex-direction: row;
+  align-items: center;
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
+}
+
+.sleep-title {
+  font-size: 1.3542vw;
+  line-height: 1.7708vw;
+  font-weight: 700;
+  lines: 1;
+}
+
+.sleep-cd {
+  margin-left: 0.7292vw;
+  font-size: 1.1458vw;
+  line-height: 1.5625vw;
+  font-weight: 600;
+  lines: 1;
+}
+
+.sleep-close {
+  height: 2.2917vw;
+  padding-left: 0.8333vw;
+  padding-right: 0.8333vw;
+  border-radius: 0.7292vw;
+  justify-content: center;
+  align-items: center;
+}
+
+.sleep-close:active {
+  opacity: 0.7;
+}
+
+.sleep-close-t {
+  font-size: 1.1458vw;
+  line-height: 1.4583vw;
+  lines: 1;
+}
+
+.sleep-col-labels {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+}
+
+.sleep-col-t {
+  font-size: 1.1458vw;
+  line-height: 1.4583vw;
+  text-align: center;
+  lines: 1;
+}
+
+.sleep-wheels-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-left: 0.8333vw;
+  padding-right: 0.8333vw;
+}
+
+.sleep-wheel {
+  flex-direction: column;
+}
+
+.sleep-wheel-item {
+  align-self: stretch;
+  border-radius: 0.8333vw;
+  border-width: 1px;
+  border-color: rgba(0, 0, 0, 0);
+  justify-content: center;
+  align-items: center;
+}
+
+.sleep-wheel-item:active {
+  opacity: 0.75;
+}
+
+.sleep-w-on {
+  font-size: 1.875vw;
+  line-height: 2.2917vw;
+  font-weight: 700;
+  text-align: center;
+  lines: 1;
+}
+
+.sleep-w-near {
+  font-size: 1.4583vw;
+  line-height: 1.875vw;
+  font-weight: 500;
+  text-align: center;
+  lines: 1;
+}
+
+.sleep-w-far {
+  font-size: 1.1979vw;
+  line-height: 1.5625vw;
+  font-weight: 400;
+  text-align: center;
+  lines: 1;
+}
+
+.sleep-colon {
+  width: 1.875vw;
+  font-size: 1.875vw;
+  line-height: 2.2917vw;
+  font-weight: 700;
+  text-align: center;
+  lines: 1;
+}
+
+.sleep-foot {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  border-top-width: 1px;
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+.sleep-btn-sec {
+  height: 2.9167vw;
+  padding-left: 1.0417vw;
+  padding-right: 1.0417vw;
+  border-radius: 0.8333vw;
+  justify-content: center;
+  align-items: center;
+}
+
+.sleep-btn-sec:active {
+  opacity: 0.7;
+}
+
+.sleep-btn-sec-t {
+  font-size: 1.1458vw;
+  line-height: 1.4583vw;
+  lines: 1;
+}
+
+.sleep-btn-pri {
+  flex-grow: 1;
+  flex-shrink: 1;
+  flex-basis: 0px;
+  height: 2.9167vw;
+  margin-left: 0.8333vw;
+  border-radius: 0.8333vw;
+  justify-content: center;
+  align-items: center;
+}
+
+.sleep-btn-pri:active {
+  opacity: 0.75;
+}
+
+.sleep-btn-pri-t {
+  font-size: 1.1458vw;
+  line-height: 1.4583vw;
   font-weight: 700;
   color: #FFFFFF;
   lines: 1;

@@ -294,8 +294,18 @@
           <div v-if="!isLivePlay" class="psys-btn" :style="themeStyles.playPill" @click="onTogglePortraitMode">
             <image class="psys-ic" :src="ic.rotateScreen" :width="18" :height="18" @click="onTogglePortraitMode"></image>
           </div>
+          <div
+            :key="listenUiOn ? 'listen-on' : 'listen-off'"
+            class="listen-sw"
+            :style="listenSwitchTrackStyle"
+            @click="onToggleListenMode"
+          >
+            <div class="listen-sw-thumb" :style="listenSwitchThumbStyle" @click="onToggleListenMode">
+              <text class="listen-sw-t" :style="listenSwitchTextStyle" @click="onToggleListenMode">听</text>
+            </div>
+          </div>
         </div>
-        <text class="ptitle" :style="themeStyles.playText">{{ infoTitle }}</text>
+        <text class="ptitle" :style="s2(L.leftInner, themeStyles.playText)">{{ infoTitle }}</text>
         <!-- 【3.5.32】作者行：头像 + 昵称 + 发布时间（用户 m02401-3 / m02342-3）。
              pubdate 来自 view 接口（client.fetchView 已透出），时间格式复用
              history 那套「同天 HH:MM / 昨天 / MM-DD」，和播放历史一个口径。
@@ -304,11 +314,11 @@
           <image v-if="infoFace" class="pup-face" :src="infoFace" :width="26" :height="26" @click="openSpaceFromPlay"></image>
           <text class="pup" :style="themeStyles.playUpText" @click="openSpaceFromPlay">{{ infoUpLine }}</text>
         </div>
-        <div v-if="!isLivePlay && dlProgressVisible" class="pdl-btn" :style="dlBtnBoxStyle" @click="onTapDownload">
-          <div class="pdl-track" :style="dlTrackStyle" @click="onTapDownload">
+        <div v-if="!isLivePlay && dlProgressVisible" class="pdl-btn" :style="s2(L.leftInner, dlBtnBoxStyle)" @click="onTapDownload">
+          <div class="pdl-track" :style="s2(L.leftInner, dlTrackStyle)" @click="onTapDownload">
             <div class="pdl-fill" :style="dlFillStyle" @click="onTapDownload"></div>
           </div>
-          <div class="pdl-label" :style="dlLabelStyle" @click="onTapDownload">
+          <div class="pdl-label" :style="s2(L.leftInner, dlLabelStyle)" @click="onTapDownload">
             <text class="pdl-t" :style="dlBtnTextStyle" @click="onTapDownload">{{ dlBtnText }}</text>
           </div>
         </div>
@@ -322,7 +332,7 @@
              所以提示落在左列信息卡最下面一行：播放态（holeVisible）同样看得见。
              这一行**恒定渲染**（无提示时是空串），不改几何尺寸，避免提示出现/消失时布局抖动；
              代价是简介从 7 行缩到 5 行（192px 高度是固定预算，见 base.less .pleft-info）。 -->
-        <text class="pnote" :style="themeStyles.playTextDim">{{ pnoteText }}</text>
+        <text class="pnote" :style="s2(L.leftInner, themeStyles.playTextDim)">{{ pnoteText }}</text>
       </div>
       <!-- 【3.5.11】左列控制条：播放 / -10s / +10s / 字幕。
            用户要求「暂停、+-10、字幕、全屏移动到点赞投币收藏上方，简介下方」，
@@ -992,6 +1002,13 @@
               </div>
               <text class="mine-value" :style="themeStyles.accentText">{{ autoRotatePortraitText() }} ›</text>
             </div>
+            <div class="nx-set-card-row" :style="themeStyles.card" @click="onToggleScreenOffPlay">
+              <div>
+                <text class="nx-set-title" :style="themeStyles.text">息屏播放</text>
+                <text class="nx-set-sub" :style="themeStyles.textDim">息屏或切后台时保持音频继续播放，亮屏后自动恢复视频画面</text>
+              </div>
+              <text class="mine-value" :style="themeStyles.accentText">{{ screenOffPlayText() }} ›</text>
+            </div>
           </template>
 
           <!-- 弹幕与字幕 -->
@@ -1160,8 +1177,69 @@
             </div>
           </div>
         </template>
+        <!-- 音频播放界面（后台/听视频模式，复用视频播放进度条 + 中间字幕 + 定时关闭入口） -->
+        <div v-if="!holeVisible && listenUiOn" class="audio-stage" :style="videoBoxStyle">
+          <div class="audio-cc-wrap" @click="onAudioStageTap">
+            <template v-if="audioSubtitleLines.length > 0">
+              <text
+                v-for="ln in audioSubtitleLines"
+                :key="'acc' + ln.index"
+                :class="ln.active ? 'audio-cc-line audio-cc-line-on' : 'audio-cc-line audio-cc-line-dim'"
+                :style="ln.active ? themeStyles.playText : themeStyles.playTextDim"
+                @click="onAudioStageTap"
+              >{{ ln.text }}</text>
+            </template>
+            <template v-if="audioSubtitleLines.length === 0">
+              <text class="audio-cc-empty" :style="themeStyles.playTextDim" @click="onAudioStageTap">{{ audioSubtitleHint }}</text>
+            </template>
+          </div>
+          <div class="audio-ctrl-bar" :style="overlayBarStyle">
+            <text class="audio-ctrl-status" :style="themeStyles.playTextDim">{{ audioStatusBadge }}</text>
+            <div
+              class="audio-timer-btn"
+              :style="(sleepTimer.active || sleepTimer.pickerOpen) ? themeStyles.accentBox : themeStyles.playPill"
+              @click="onTapSleepTimerBtn"
+            >
+              <text
+                class="audio-timer-t"
+                :style="(sleepTimer.active || sleepTimer.pickerOpen) ? themeStyles.accentText : themeStyles.playText"
+                @click="onTapSleepTimerBtn"
+              >{{ sleepBtnLabel }}</text>
+            </div>
+          </div>
+          <div class="poverlay-bar" :style="overlayBarStyle">
+            <div class="pob-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
+              <image class="pob-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="18" :height="18" @click="onTogglePlay"></image>
+            </div>
+            <text v-if="!isLivePlay" class="cb-time cb-time-lead" :style="themeStyles.accentText">{{ playCurText }}</text>
+            <seekbar
+              v-if="!isLivePlay"
+              class="cb-seek"
+              :style="overlayTrackStyle"
+              :min="0"
+              :max="seekBarMax"
+              :step="1"
+              :value="seekBarValue"
+              :activeColor="seekActiveColor"
+              :backgroundColor="seekTrackColor"
+              :handleColor="seekHandleColor"
+              :handleInnerColor="seekActiveColor"
+              :trackSize="seekTrackPx"
+              :handleSize="seekHandlePx"
+              @changing="onSeekChanging"
+              @change="onSeekChange"
+            ></seekbar>
+            <text v-if="!isLivePlay" class="cb-time">{{ playDurText }}</text>
+            <div v-if="isLivePlay" class="cb-live-spacer">
+              <text class="cb-live-tag">直播中</text>
+            </div>
+            <div class="pob-fs" @click="onToggleFullscreen">
+              <text class="pob-fs-t" @click="onToggleFullscreen">{{ ui.side ? '退出' : '全屏' }}</text>
+            </div>
+          </div>
+        </div>
         <!-- 取流中：整块视频区是 UI 像素（holeVisible=false），仅显示居中文字提示。 -->
-        <div v-if="!holeVisible" :class="isLivePlay ? 'play-idle play-idle-live' : 'play-idle'" :style="videoBoxStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+        <div v-if="!holeVisible && !listenUiOn" :class="isLivePlay ? 'play-idle play-idle-live' : 'play-idle'" :style="videoBoxStyle" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
           <text class="play-idle-text">{{ play.state === 'loading' ? (play.note || '正在加载视频…') : (play.note || idleText) }}</text>
         </div>
       </div>
@@ -1221,15 +1299,15 @@
               v-for="(ch, ci) in interactChoices"
               :key="'ic' + ch.id + '_' + ci"
               :class="ch.isDefault ? 'ip-choice ip-choice-def' : 'ip-choice'"
-              :style="ch.isDefault ? themeStyles.accentBox : themeStyles.playCard"
+              :style="s2(L.rightInner, ch.isDefault ? themeStyles.accentBox : themeStyles.playCard)"
               @click="onChoiceTap(ch)"
             >
               <text class="ip-choice-idx" :style="themeStyles.accentText">{{ ci + 1 }}</text>
               <text class="ip-choice-text" :style="themeStyles.playText">{{ ch.option }}</text>
               <text v-if="ch.isDefault" class="ip-choice-tag" :style="themeStyles.accentText">默认</text>
             </div>
-            <text v-if="!interactChoices.length && !interact.leaf" class="ip-status" :style="themeStyles.playTextDim">{{ interact.autoJump ? '自动连播片段，本段结束自动进入下一段' : '本段没有可点选项，等待自动连播…' }}</text>
-            <text class="ip-status" :style="themeStyles.playTextDim">{{ interact.status }}</text>
+            <text v-if="!interactChoices.length && !interact.leaf" class="ip-status" :style="s2(L.rightInner, themeStyles.playTextDim)">{{ interact.autoJump ? '自动连播片段，本段结束自动进入下一段' : '本段没有可点选项，等待自动连播…' }}</text>
+            <text class="ip-status" :style="s2(L.rightInner, themeStyles.playTextDim)">{{ interact.status }}</text>
           </scroller>
         </div>
         <div class="ip-foot" :style="s2(ipFootStyle, themeStyles.playPanel)">
@@ -1257,7 +1335,7 @@
           </div>
           <text class="fav-title" :style="themeStyles.playText">选择收藏夹</text>
         </div>
-        <div class="side-body">
+        <div class="side-body" :style="L.rightScroll">
           <scroller class="side-scroll" :style="L.rightScroll">
             <div
               v-for="f in favFolders"
@@ -1272,8 +1350,80 @@
           </scroller>
         </div>
       </template>
-      <!-- 评论区（默认） -->
       <template v-if="!ui.side && !interact.visible && !favOverlay">
+      <!-- 定时关闭滚筒时间选择器（右栏整栏替换，返回恢复评论区） -->
+      <template v-if="sleepTimer.pickerOpen">
+        <div class="sleep-head" :style="s2(sleepHeadStyle, themeStyles.playPanel)">
+          <div class="sleep-head-l">
+            <text class="sleep-title" :style="themeStyles.playText">定时关闭</text>
+            <text v-if="sleepTimer.active" class="sleep-cd" :style="themeStyles.accentText">剩余 {{ sleepRemainText }}</text>
+          </div>
+          <div class="sleep-close" :style="themeStyles.playPill" @click="closeSleepPicker">
+            <text class="sleep-close-t" :style="themeStyles.playText" @click="closeSleepPicker">评论</text>
+          </div>
+        </div>
+        <div class="sleep-col-labels" :style="sleepColLabelsStyle">
+          <text class="sleep-col-t" :style="themeStyles.playTextDim">小时</text>
+          <text class="sleep-col-t" :style="themeStyles.playTextDim">分钟</text>
+        </div>
+        <div class="sleep-wheels-row" :style="sleepWheelsRowStyle">
+          <scroller
+            ref="sleepHourWheel"
+            class="sleep-wheel"
+            :style="sleepWheelStyle"
+            @scroll="onSleepHourScroll"
+          >
+            <div :style="sleepWheelPadStyle"></div>
+            <div
+              v-for="h in sleepHours"
+              :key="'sh' + h"
+              class="sleep-wheel-item"
+              :style="h === sleepTimer.wheelHour ? s2(sleepWheelItemStyle, themeStyles.accentBox) : sleepWheelItemStyle"
+              @click="onPickSleepHour(h)"
+            >
+              <text
+                :class="sleepWheelTextClass(h, sleepTimer.wheelHour)"
+                :style="sleepWheelTextStyle(h, sleepTimer.wheelHour)"
+                @click="onPickSleepHour(h)"
+              >{{ sleepPad2(h) }}</text>
+            </div>
+            <div :style="sleepWheelPadStyle"></div>
+          </scroller>
+          <text class="sleep-colon" :style="themeStyles.playTextDim">:</text>
+          <scroller
+            ref="sleepMinWheel"
+            class="sleep-wheel"
+            :style="sleepWheelStyle"
+            @scroll="onSleepMinScroll"
+          >
+            <div :style="sleepWheelPadStyle"></div>
+            <div
+              v-for="m in sleepMinutes"
+              :key="'sm' + m"
+              class="sleep-wheel-item"
+              :style="m === sleepTimer.wheelMin ? s2(sleepWheelItemStyle, themeStyles.accentBox) : sleepWheelItemStyle"
+              @click="onPickSleepMin(m)"
+            >
+              <text
+                :class="sleepWheelTextClass(m, sleepTimer.wheelMin)"
+                :style="sleepWheelTextStyle(m, sleepTimer.wheelMin)"
+                @click="onPickSleepMin(m)"
+              >{{ sleepPad2(m) }}</text>
+            </div>
+            <div :style="sleepWheelPadStyle"></div>
+          </scroller>
+        </div>
+        <div class="sleep-foot" :style="s2(sleepFootStyle, themeStyles.playPanel)">
+          <div class="sleep-btn-sec" :style="themeStyles.playPill" @click="onCancelSleepTimer">
+            <text class="sleep-btn-sec-t" :style="themeStyles.playText" @click="onCancelSleepTimer">{{ sleepTimer.active ? '关闭定时' : '取消' }}</text>
+          </div>
+          <div class="sleep-btn-pri" :style="themeStyles.accentBg" @click="onConfirmSleepTimer">
+            <text class="sleep-btn-pri-t" @click="onConfirmSleepTimer">{{ sleepConfirmLabel }}</text>
+          </div>
+        </div>
+      </template>
+      <!-- 评论区（默认） -->
+      <template v-if="!sleepTimer.pickerOpen">
         <!-- 【3.5.32】进度条已搬到左列（用户 m02342-1），右列不再有第二条。
              右列从「进度条 + 页签 + 评论体 + 输入框」变成「页签 + 简介 + 评论体
              + 输入框」，进度条那 30px 全部还给评论体（见 layout.js 的 rightBodyH）。
@@ -1378,7 +1528,7 @@
                 </div>
               </div>
             </div>
-            <div v-if="replies.length && !replyNoMore" class="reply-more" :style="themeStyles.playPill" @click="loadMoreReplies">
+            <div v-if="replies.length && !replyNoMore" class="reply-more" :style="s2(L.rightInner, themeStyles.playPill)" @click="loadMoreReplies">
               <text class="reply-more-text" :style="themeStyles.accentText">{{ replyLoading ? '加载中…' : '加载更多评论' }}</text>
             </div>
             <text v-if="!replies.length && !replyLoading && !replyStatus" class="reply-status" :style="themeStyles.playTextDim">暂无评论</text>
@@ -1447,6 +1597,7 @@
           <text class="ep-note" :style="themeStyles.playTextDim">{{ epSwitchText || ('第 ' + (epSeasonPos.flat || 1) + ' / ' + (ep.season ? ep.season.count : 0) + ' 集') }}</text>
         </scroller>
       </template>
+      </template>
     </div>
 
     <!-- 直播态右列占位（用户反馈 m07570-3 隐藏评论区后的副作用，必须补）。
@@ -1511,8 +1662,80 @@
             </scroller>
           </template>
 
+          <!-- 定时关闭滚筒时间选择器（竖屏底栏） -->
+          <template v-if="!interact.visible && !favOverlay && sleepTimer.pickerOpen">
+            <div class="sleep-head" :style="sleepHeadStyle">
+              <div class="sleep-head-l">
+                <text class="sleep-title" :style="themeStyles.text">定时关闭</text>
+                <text v-if="sleepTimer.active" class="sleep-cd" :style="themeStyles.accentText">剩余 {{ sleepRemainText }}</text>
+              </div>
+              <div class="sleep-close" :style="themeStyles.pill" @click="closeSleepPicker">
+                <text class="sleep-close-t" :style="themeStyles.text" @click="closeSleepPicker">关闭</text>
+              </div>
+            </div>
+            <div class="sleep-col-labels" :style="sleepColLabelsStyle">
+              <text class="sleep-col-t" :style="themeStyles.textDim">小时</text>
+              <text class="sleep-col-t" :style="themeStyles.textDim">分钟</text>
+            </div>
+            <div class="sleep-wheels-row" :style="sleepWheelsRowStyle">
+              <scroller
+                ref="sleepHourWheel"
+                class="sleep-wheel"
+                :style="sleepWheelStyle"
+                @scroll="onSleepHourScroll"
+              >
+                <div :style="sleepWheelPadStyle"></div>
+                <div
+                  v-for="h in sleepHours"
+                  :key="'ptsh' + h"
+                  class="sleep-wheel-item"
+                  :style="h === sleepTimer.wheelHour ? s2(sleepWheelItemStyle, themeStyles.accentBox) : sleepWheelItemStyle"
+                  @click="onPickSleepHour(h)"
+                >
+                  <text
+                    :class="sleepWheelTextClass(h, sleepTimer.wheelHour)"
+                    :style="sleepWheelTextStyle(h, sleepTimer.wheelHour)"
+                    @click="onPickSleepHour(h)"
+                  >{{ sleepPad2(h) }}</text>
+                </div>
+                <div :style="sleepWheelPadStyle"></div>
+              </scroller>
+              <text class="sleep-colon" :style="themeStyles.textDim">:</text>
+              <scroller
+                ref="sleepMinWheel"
+                class="sleep-wheel"
+                :style="sleepWheelStyle"
+                @scroll="onSleepMinScroll"
+              >
+                <div :style="sleepWheelPadStyle"></div>
+                <div
+                  v-for="m in sleepMinutes"
+                  :key="'ptsm' + m"
+                  class="sleep-wheel-item"
+                  :style="m === sleepTimer.wheelMin ? s2(sleepWheelItemStyle, themeStyles.accentBox) : sleepWheelItemStyle"
+                  @click="onPickSleepMin(m)"
+                >
+                  <text
+                    :class="sleepWheelTextClass(m, sleepTimer.wheelMin)"
+                    :style="sleepWheelTextStyle(m, sleepTimer.wheelMin)"
+                    @click="onPickSleepMin(m)"
+                  >{{ sleepPad2(m) }}</text>
+                </div>
+                <div :style="sleepWheelPadStyle"></div>
+              </scroller>
+            </div>
+            <div class="sleep-foot" :style="sleepFootStyle">
+              <div class="sleep-btn-sec" :style="themeStyles.pill" @click="onCancelSleepTimer">
+                <text class="sleep-btn-sec-t" :style="themeStyles.text" @click="onCancelSleepTimer">{{ sleepTimer.active ? '关闭定时' : '取消' }}</text>
+              </div>
+              <div class="sleep-btn-pri" :style="themeStyles.accentBg" @click="onConfirmSleepTimer">
+                <text class="sleep-btn-pri-t" @click="onConfirmSleepTimer">{{ sleepConfirmLabel }}</text>
+              </div>
+            </div>
+          </template>
+
           <!-- Story 主态（未展开评论抽屉）：BiliNext 磨砂玻璃卡片风格 -->
-          <template v-if="!interact.visible && !favOverlay && !ptCommentOpen">
+          <template v-if="!interact.visible && !favOverlay && !sleepTimer.pickerOpen && !ptCommentOpen">
             <div class="pt-story-wrap">
               <div class="pt-info-card" :style="themeStyles.card">
                 <div class="pt-up-row" @click="openSpaceFromPlay">
@@ -1596,7 +1819,7 @@
           </template>
 
           <!-- 评论 / 分P / 合集抽屉（只能通过点赞旁边的评论按钮打开，磨砂玻璃卡片） -->
-          <template v-if="!interact.visible && !favOverlay && ptCommentOpen">
+          <template v-if="!interact.visible && !favOverlay && !sleepTimer.pickerOpen && ptCommentOpen">
             <div class="pt-drawer-head">
               <div class="pt-tabs">
                 <div class="pt-tab" :style="ptTab === 'reply' ? themeStyles.accentBox : themeStyles.pill" @click="ptTab = 'reply'">
@@ -1768,7 +1991,63 @@
             </div>
           </div>
         </template>
-        <div v-if="!holeVisible" class="pt-idle-wrap" :style="L.ptVideoSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
+        <div v-if="!holeVisible && listenUiOn" class="audio-stage" :style="ptAudioStageStyle">
+          <div class="audio-cc-wrap" @click="onAudioStageTap">
+            <template v-if="audioSubtitleLines.length > 0">
+              <text
+                v-for="ln in audioSubtitleLines"
+                :key="'ptacc' + ln.index"
+                :class="ln.active ? 'audio-cc-line audio-cc-line-on' : 'audio-cc-line audio-cc-line-dim'"
+                :style="ln.active ? themeStyles.playText : themeStyles.playTextDim"
+                @click="onAudioStageTap"
+              >{{ ln.text }}</text>
+            </template>
+            <template v-if="audioSubtitleLines.length === 0">
+              <text class="audio-cc-empty" :style="themeStyles.playTextDim" @click="onAudioStageTap">{{ audioSubtitleHint }}</text>
+            </template>
+          </div>
+          <div class="audio-ctrl-bar" :style="ptOverlayBarStyle">
+            <text class="audio-ctrl-status" :style="themeStyles.playTextDim">{{ audioStatusBadge }}</text>
+            <div
+              class="audio-timer-btn"
+              :style="(sleepTimer.active || sleepTimer.pickerOpen) ? themeStyles.accentBox : themeStyles.playPill"
+              @click="onTapSleepTimerBtn"
+            >
+              <text
+                class="audio-timer-t"
+                :style="(sleepTimer.active || sleepTimer.pickerOpen) ? themeStyles.accentText : themeStyles.playText"
+                @click="onTapSleepTimerBtn"
+              >{{ sleepBtnLabel }}</text>
+            </div>
+          </div>
+          <div class="pt-poverlay-bar" :style="ptOverlayBarStyle">
+            <div class="pt-pob-btn" :style="themeStyles.accentBg" @click="onTogglePlay">
+              <image class="pt-pob-ic" :src="play.state === 'playing' ? ic.pause : ic.play" :width="16" :height="16" @click="onTogglePlay"></image>
+            </div>
+            <text class="pt-cb-time" :style="themeStyles.accentText">{{ playCurText }}</text>
+            <seekbar
+              class="cb-seek"
+              :style="ptOverlayTrackStyle"
+              :min="0"
+              :max="seekBarMax"
+              :step="1"
+              :value="seekBarValue"
+              :activeColor="seekActiveColor"
+              :backgroundColor="seekTrackColor"
+              :handleColor="seekHandleColor"
+              :handleInnerColor="seekActiveColor"
+              :trackSize="seekTrackPx"
+              :handleSize="seekHandlePx"
+              @changing="onSeekChanging"
+              @change="onSeekChange"
+            ></seekbar>
+            <text class="pt-cb-time">{{ playDurText }}</text>
+            <div class="pt-pob-fs" @click="onToggleFullscreen">
+              <text class="pt-pob-fs-t" @click="onToggleFullscreen">{{ ui.side ? '退出' : '全屏' }}</text>
+            </div>
+          </div>
+        </div>
+        <div v-if="!holeVisible && !listenUiOn" class="pt-idle-wrap" :style="L.ptVideoSlot" @click="onVideoTap" @touchstart="onVideoTS" @touchmove="onVideoTM" @touchend="onVideoTE" @touchcancel="onVideoTC">
           <text class="play-idle-text" :style="themeStyles.playTextDim">{{ playIdleText }}</text>
         </div>
       </div>
@@ -1793,6 +2072,16 @@
               </div>
               <div class="pt-icon-btn" :style="themeStyles.pill" @click="onOpenInSystemPlayer">
                 <image class="pt-top-ic" :src="ic.sysPlay" :width="18" :height="18" @click="onOpenInSystemPlayer"></image>
+              </div>
+              <div
+                :key="listenUiOn ? 'pt-listen-on' : 'pt-listen-off'"
+                class="listen-sw"
+                :style="listenSwitchTrackStyle"
+                @click="onToggleListenMode"
+              >
+                <div class="listen-sw-thumb" :style="listenSwitchThumbStyle" @click="onToggleListenMode">
+                  <text class="listen-sw-t" :style="listenSwitchTextStyle" @click="onToggleListenMode">听</text>
+                </div>
               </div>
             </div>
           </div>
@@ -1947,7 +2236,7 @@
               </div>
             </div>
           </div>
-          <div v-if="replies.length && !replyNoMore" class="reply-more" :style="themeStyles.playPill" @click="loadMoreReplies">
+          <div v-if="replies.length && !replyNoMore" class="reply-more" :style="s2(L.rightInner, themeStyles.playPill)" @click="loadMoreReplies">
             <text class="reply-more-text" :style="themeStyles.accentText">{{ replyLoading ? '加载中…' : '加载更多评论' }}</text>
           </div>
           <text v-if="!replies.length && !replyLoading && !replyStatus" class="reply-status" :style="themeStyles.playTextDim">暂无评论</text>
@@ -2380,6 +2669,8 @@ import {
   isSystemPlayer,
   isAutoRotatePortrait,
   autoRotatePortraitLabel,
+  isScreenOffPlay,
+  screenOffPlayLabel,
   videoQualityLabel,
   liveQualityLabel
 } from '../../services/video_settings.js';
@@ -2390,8 +2681,14 @@ import {
   SUBTITLE_SETTINGS_KEY, normalizeSubtitleSettings, pickSubtitleTrack,
   rankSubtitleTracks, subtitleFit, subtitleKeywordFit, SUBTITLE_KW_KEYS, SUBTITLE_KW_WEAK,
   SUBTITLE_FIT_GOOD, SUBTITLE_FIT_MAX, SUBTITLE_DEV_TIE, subtitleLangOptions,
-  subtitleUrlMatchesVideo, fetchSubtitleCues, cueAt
+  subtitleUrlMatchesVideo, fetchSubtitleCues, cueAt, subtitleLinesAt
 } from '../../services/bili/subtitle.js';
+import {
+  SLEEP_WHEEL_ITEM_H, SLEEP_HOURS, SLEEP_MINUTES,
+  clampSleepHour, clampSleepMinute, pad2 as sleepPad2Val,
+  wheelIndexFromScrollY, computeSleepDurationMs,
+  formatCountdownClock, formatSleepPickLabel
+} from '../../services/sleep_timer.js';
 /* 【播放控件】中列被切成「顶部悬浮条 / 视频洞 / 字幕带 / 控制条」四段，
  * 四段之和恒等于视口高；native 的 render-rectangle 用同一份数字收缩。
  * 单击画面收起控件、隐藏后字幕贴底，全靠这套分段（见 play_chrome.js 的注释）。 */
@@ -2530,7 +2827,7 @@ const ABOUT_QR_ROWS = (() => {
 })();
 
 function idlePlay() {
-  return { state: 'idle', session: null, positionMs: 0, frames: 0, note: '', useWayland: false };
+  return { state: 'idle', session: null, positionMs: 0, frames: 0, note: '', useWayland: false, audioOnly: false, listenMode: false };
 }
 
 const STATE_LABELS = {
@@ -2859,6 +3156,14 @@ export default {
         waiting: false,
         dismissed: false
       },
+      sleepTimer: {
+        pickerOpen: false,
+        wheelHour: 0,
+        wheelMin: 15,
+        active: false,
+        endAtMs: 0,
+        remainMs: 0
+      },
       /* 检查更新弹窗状态（v3.5.5）。stage 是单向推进的状态机：
        *   idle → checking → (ready | latest | error)
        *   ready → downloading → installing → done | error
@@ -3153,9 +3458,137 @@ export default {
     holeVisible() {
       const st = this.play.state;
       return this.mode === 'play' &&
+        !this.play.listenMode &&
+        !this.play.audioOnly &&
         (st === 'playing' || st === 'paused' || st === 'ended');
     },
+    screenOffPlayOn() {
+      return isScreenOffPlay(this.videoSettings);
+    },
+    shouldKeepAudioInBg() {
+      return !!(this.screenOffPlayOn || (this.play && this.play.listenMode));
+    },
+    listenUiOn() {
+      return this.mode === 'play' && !!(this.play && this.play.listenMode);
+    },
+    listenSwitchTrackStyle() {
+      const accent = (this.themeObj && this.themeObj.accent) || '#FB7299';
+      if (this.listenUiOn) {
+        return {
+          backgroundColor: accent,
+          borderColor: accent,
+          justifyContent: 'flex-end'
+        };
+      }
+      return {
+        backgroundColor: 'rgba(255, 255, 255, 0.08)',
+        borderColor: '#FFFFFF',
+        justifyContent: 'flex-start'
+      };
+    },
+    listenSwitchThumbStyle() {
+      return { backgroundColor: '#FFFFFF' };
+    },
+    listenSwitchTextStyle() {
+      const accent = (this.themeObj && this.themeObj.accent) || '#FB7299';
+      return { color: this.listenUiOn ? accent : '#7A8290' };
+    },
+    ptAudioStageStyle() {
+      const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+      const vh = (this.L && this.L.num && this.L.num.pVideoH) ? this.L.num.pVideoH : 473;
+      const dx = Math.round((vh - pw) / 2);
+      const dy = Math.round((pw - vh) / 2);
+      return {
+        width: pw + 'px',
+        height: vh + 'px',
+        transform: 'translate(' + dx + 'px, ' + dy + 'px) rotate(90deg)'
+      };
+    },
+    audioCcActive() {
+      return this.mode === 'play' && !this.isLivePlay && (this.cc.on || this.listenUiOn) && this.cc.cues.length > 0;
+    },
+    audioSubtitleLines() {
+      /* 必须先读 cc.posMs 进依赖表（同 subtitleText 3.6.6 修复），再做后续门控 */
+      const ccPos = this.cc.posMs;
+      if (!this.listenUiOn || !this.ccOwned || !this.cc.cues.length) return [];
+      const targetPos = this._seekNoteAt > 0
+        ? Math.max(0, Math.floor(this.play.positionMs || 0))
+        : (ccPos + CC_LEAD_MS);
+      return subtitleLinesAt(this.cc.cues, targetPos, 0, 3).lines;
+    },
+    audioSubtitleHint() {
+      if (this.isLivePlay) return '直播音频播放中';
+      if (this.cc.loading) return '正在加载字幕…';
+      if (!this.hasLogin) return '登录后可加载视频字幕';
+      if (this.cc.status) return this.cc.status;
+      return '当前视频暂无可用字幕';
+    },
+    audioStatusBadge() {
+      const note = this.play && this.play.note;
+      if (note && note !== '息屏音频播放中') return note;
+      if (this.play && this.play.state === 'paused') return '已暂停 · 音频播放';
+      if (this.cc && this.cc.lanDoc && this.ccOwned) return '听视频 · ' + this.cc.lanDoc;
+      return '音频播放中';
+    },
+    sleepHours() {
+      return SLEEP_HOURS;
+    },
+    sleepMinutes() {
+      return SLEEP_MINUTES;
+    },
+    sleepRemainText() {
+      return formatCountdownClock(this.sleepTimer ? this.sleepTimer.remainMs : 0);
+    },
+    sleepBtnLabel() {
+      if (this.sleepTimer && this.sleepTimer.active) return '定时 ' + this.sleepRemainText;
+      return '定时关闭';
+    },
+    sleepConfirmLabel() {
+      const h = this.sleepTimer ? this.sleepTimer.wheelHour : 0;
+      const m = this.sleepTimer ? this.sleepTimer.wheelMin : 0;
+      const ms = computeSleepDurationMs(h, m);
+      if (ms <= 0) return '请选择时长';
+      return '开始 (' + formatSleepPickLabel(h, m) + ')';
+    },
+    sleepPanelW() {
+      if (this.isPortraitPlay) {
+        const pw = (this.L && this.L.num && this.L.num.pW) ? this.L.num.pW : 266;
+        return Math.max(180, pw - 16);
+      }
+      return (this.L && this.L.num && this.L.num.right) ? this.L.num.right : 243;
+    },
+    sleepPanelH() {
+      if (this.isPortraitPlay) {
+        const bh = (this.L && this.L.num && this.L.num.pBottomH) ? this.L.num.pBottomH : 431;
+        return Math.max(220, bh - 12);
+      }
+      return (this.L && this.L.num && this.L.num.height) ? this.L.num.height : 266;
+    },
+    sleepHeadStyle() {
+      return { width: this.sleepPanelW + 'px', height: '32px' };
+    },
+    sleepColLabelsStyle() {
+      return { width: this.sleepPanelW + 'px', height: '20px' };
+    },
+    sleepWheelsRowStyle() {
+      return { width: this.sleepPanelW + 'px', height: (SLEEP_WHEEL_ITEM_H * 5) + 'px' };
+    },
+    sleepWheelStyle() {
+      const w = Math.max(72, Math.floor((this.sleepPanelW - 36) / 2));
+      return { width: w + 'px', height: (SLEEP_WHEEL_ITEM_H * 5) + 'px' };
+    },
+    sleepWheelItemStyle() {
+      return { height: SLEEP_WHEEL_ITEM_H + 'px' };
+    },
+    sleepWheelPadStyle() {
+      return { height: (SLEEP_WHEEL_ITEM_H * 2) + 'px' };
+    },
+    sleepFootStyle() {
+      const h = Math.max(40, this.sleepPanelH - 32 - 20 - SLEEP_WHEEL_ITEM_H * 5);
+      return { width: this.sleepPanelW + 'px', height: h + 'px' };
+    },
     idleText() {
+      if (this.play.listenMode || this.play.audioOnly) return '音频播放中';
       if (this.play.state === 'loading') return '取流中…';
       if (this.play.state === 'error') return '起播失败 · 返回列表';
       /* 直播下播与点播播完是两种语义：点播说「已播完」，直播说「直播已结束」
@@ -3677,7 +4110,7 @@ export default {
     },
     dlFillStyle() {
       const st = this.dlState;
-      const leftW = (this.L && this.L.num && this.L.num.playLeft) ? this.L.num.playLeft : 213;
+      const leftW = (this.L && this.L.num && this.L.num.left) ? this.L.num.left : 244;
       const h = (this.L && this.L.num && this.L.num.height) ? this.L.num.height : 266;
       const innerW = Math.max(80, leftW - 22);
       const innerH = Math.max(18, Math.round((22 * h) / 266));
@@ -5264,7 +5697,8 @@ export default {
           cover: row.cover || s.cover || '',
           durationSec: row.durationSec || 0,
           /* 别清空右栏列表：切换失败时用户还要在原列表里再点一次 */
-          keepEp: true
+          keepEp: true,
+          audioOnly: !!(this.play && this.play.listenMode)
         });
         this.ep.tab = tab;
       } catch (e) {
@@ -5275,6 +5709,8 @@ export default {
     },
     async onPlayItem(item) {
       if (!item) return;
+      const keepListen = !!item.keepEp && !!(this.play && this.play.listenMode);
+      if (!item.keepEp) this.clearSleepTimer();
       this.syncCurrentPlaybackHistory();
       /* 【分P / 合集】换稿件（不是切P/切集）时清空旧结构：
        * 否则上一个视频的分P列表会在新视频取流期间继续挂在右栏上，点一下
@@ -5326,6 +5762,9 @@ export default {
       this.favStatus = '';
       this.seekDragMs = null;
       this.cinText = '';
+      this._bgAudioHidden = false;
+      this._audioSwitchBusy = false;
+      this._lastScreenOff = false;
       this.play = {
         state: 'loading',
         session: {
@@ -5345,7 +5784,9 @@ export default {
         positionMs: 0,
         frames: 0,
         note: '',
-        useWayland: false
+        useWayland: false,
+        audioOnly: keepListen,
+        listenMode: keepListen
       };
       /* 新片默认展开控件；取流期间整块视频区都是 UI 像素（holeVisible=false），
        * 正好用来播 B 站那套加载动画。 */
@@ -6717,6 +7158,114 @@ export default {
       const sec = Math.max(0, Math.floor((this.play.positionMs || 0) / 1000));
       return this.syncCloudHistory(sec, Object.assign({ session: s, finished: finished }, opts || {}));
     },
+    async enterScreenOffAudioMode(where, opts) {
+      const s = this.play.session;
+      if (!s || this.mode !== 'play' || !s.openArgs) return false;
+      const force = !!(opts && opts.force);
+      const myGen = this.gen;
+      const run = async () => {
+        if (this.gen !== myGen || this.mode !== 'play') return false;
+        if (!force && !this.shouldKeepAudioInBg) return false;
+        if (this.play.audioOnly) return true;
+        if (!force && !this._bgAudioHidden && !this._lastScreenOff && !(this.play && this.play.listenMode)) return false;
+        if (this.play.state !== 'playing' && this.play.state !== 'loading' && this.play.state !== 'paused') return false;
+        const pos = Math.max(0, Math.floor(this.play.positionMs || 0));
+        const wasPaused = this.play.state === 'paused';
+        const rectPhys = s.rectPhysical || { x: 0, y: 0, width: 16, height: 16 };
+        this._bgClosed = false;
+        this._seekNoteAt = 0;
+        this._noFrameAt = 0;
+        this.play.audioOnly = true;
+        this.play.note = this.play.listenMode ? '' : '息屏音频播放中';
+        this.stopKeepScreen('screenOffAudio:' + where);
+        this.stopPoll();
+        logWarn('[bili] 切为纯音频重开（' + where + '）@' + pos + 'ms');
+        const r = await reopenSession(this.makeCtx(myGen), s, pos, rectPhys, { audioOnly: true });
+        if (this.gen !== myGen) return false;
+        if (!r.ok) {
+          this.play.audioOnly = false;
+          this.play.note = '切音频失败：' + (r.message || '未知');
+          logWarn('[bili] enterScreenOffAudioMode fail: ' + (r.message || ''));
+          return false;
+        }
+        this.play.state = wasPaused ? 'paused' : 'playing';
+        this.play.positionMs = pos;
+        this.play.frames = 0;
+        this.play.note = this.play.listenMode ? '' : '息屏音频播放中';
+        if (wasPaused) {
+          try { await togglePlay(this.makeCtx(myGen), true); } catch (e) {}
+        }
+        if (this.gen !== myGen) return false;
+        this.startPoll(myGen);
+        return true;
+      };
+      const prev = this._audioSwitchTask || Promise.resolve();
+      const task = prev.then(run, run);
+      this._audioSwitchTask = task;
+      this._audioSwitchBusy = true;
+      try {
+        return await task;
+      } finally {
+        if (this._audioSwitchTask === task) this._audioSwitchBusy = false;
+      }
+    },
+    async exitScreenOffAudioMode(where) {
+      const s = this.play.session;
+      const myGen = this.gen;
+      const run = async () => {
+        if (this.gen !== myGen || this.mode !== 'play') return false;
+        if (!this.play.audioOnly) return true;
+        if (!s || !s.openArgs) {
+          this.play.audioOnly = false;
+          return false;
+        }
+        const pos = Math.max(0, Math.floor(this.play.positionMs || 0));
+        const wasPaused = this.play.state === 'paused';
+        this.stopPoll();
+        const rect = await this.buildVideoRect();
+        if (this.gen !== myGen) return false;
+        const phys = (rect && rect.physical) || s.rectPhysical;
+        if (!phys) {
+          this.play.audioOnly = false;
+          this.play.note = '亮屏后无法恢复画面，请重新打开视频';
+          return false;
+        }
+        logWarn('[bili] 亮屏回前台 → 恢复音视频重开（' + where + '）@' + pos + 'ms');
+        const r = await reopenSession(this.makeCtx(myGen), s, pos, phys);
+        if (this.gen !== myGen) return false;
+        this.play.audioOnly = false;
+        if (!r.ok) {
+          this.play.note = '恢复视频失败：' + (r.message || '未知');
+          logWarn('[bili] exitScreenOffAudioMode fail: ' + (r.message || ''));
+          return false;
+        }
+        this.play.state = wasPaused ? 'paused' : 'playing';
+        this.play.positionMs = pos;
+        this.play.frames = 0;
+        this.play.note = '';
+        this._rectDirty = false;
+        this._lastGoodPos = pos;
+        this._ccAnchor = { pos: pos, at: Date.now(), frozen: true };
+        this.cc.posMs = pos;
+        if (wasPaused) {
+          try { await togglePlay(this.makeCtx(myGen), true); } catch (e) {}
+        }
+        if (this.gen !== myGen) return false;
+        if (this.dm.on) this.dm.native = -1;
+        this.startKeepScreen();
+        this.startPoll(myGen);
+        return true;
+      };
+      const prev = this._audioSwitchTask || Promise.resolve();
+      const task = prev.then(run, run);
+      this._audioSwitchTask = task;
+      this._audioSwitchBusy = true;
+      try {
+        return await task;
+      } finally {
+        if (this._audioSwitchTask === task) this._audioSwitchBusy = false;
+      }
+    },
     hideForBackground(where) {
       const s = this.play.session;
       if (!s || this.mode !== 'play' || s.live) return null;
@@ -7414,6 +7963,18 @@ export default {
          *  4. 每个播放会话最多 3 次（旧的无上限，弱网下能无限重启）。
          */
         const screenOff = this.isScreenOff(st);
+        const audioOnlyMode = !!(this.play && (this.play.audioOnly || this.play.listenMode));
+        this._lastScreenOff = screenOff;
+        if (this.shouldKeepAudioInBg && !this._audioSwitchBusy) {
+          if (screenOff && !(this.play && this.play.audioOnly) && st.state === 'playing' && this.play.session && this.play.session.openArgs) {
+            this.enterScreenOffAudioMode('screenOff');
+            return;
+          }
+          if (!screenOff && !this._bgAudioHidden && this.play && this.play.audioOnly && !this.play.listenMode) {
+            this.exitScreenOffAudioMode('screenOn');
+            return;
+          }
+        }
         const now = Date.now();
         const cooldownOk = !this._avRecoverAt || now - this._avRecoverAt > WATCHDOG_COOLDOWN_MS;
         const quotaOk = (this._avRecoverCount || 0) < WATCHDOG_MAX_RECOVER;
@@ -7576,7 +8137,7 @@ export default {
           return;
         }
         // 息屏期间画面停滞是正常现象，不判故障（但仍然每 5s 打一行日志留证据）
-        if (screenOff && st.state === 'playing' && st.videoStallMs > STALL_SILENT_MS && !this._screenOffStallLogged) {
+        if (screenOff && !audioOnlyMode && st.state === 'playing' && st.videoStallMs > STALL_SILENT_MS && !this._screenOffStallLogged) {
           this._screenOffStallLogged = true;
           logWarn('[bili] 息屏期间 videoStall=' + st.videoStallMs + 'ms（正常，画面不在屏上）→ 看门狗让位');
         }
@@ -7601,7 +8162,7 @@ export default {
          * retries=3 × timeout=15s），按 15s 判失败会把「等一会儿就好」直接判死。
          * native 侧有硬上限（45s 后自己报错 → state=error → 走页面失败路径），
          * 所以这里不需要再加时间闸。 */
-        if (waitingFrames && !liveReconnecting && !screenOff && !seekBusy && !this.commentsOpen) {
+        if (waitingFrames && !liveReconnecting && !screenOff && !audioOnlyMode && !seekBusy && !this.commentsOpen) {
           if (this._noFrameAt <= 0) this._noFrameAt = now;
           const noFrameMs = now - this._noFrameAt;
           if (noFrameMs > NO_FRAME_FAIL_MS) {
@@ -7624,6 +8185,7 @@ export default {
         // A/V 一致性巡检：视频 8s 无新帧而音频仍在写 → 原地恢复（不重启管线）
         if (
           !screenOff &&
+          !audioOnlyMode &&
           !seekBusy &&
           /* 直播重连中让位：native 自己正在重连（最坏 45s），JS 再动手只会
            * 和它抢管线；等 native 报错（state=error）或恢复，页面各自有路径。 */
@@ -7657,6 +8219,7 @@ export default {
         // （TCP 涓流让 rw_timeout 永不触发，实测可冻结 60s+）。同样先原地恢复。
         if (
           !screenOff &&
+          !audioOnlyMode &&
           !seekBusy &&
           !liveReconnecting &&
           st.state === 'playing' &&
@@ -7707,8 +8270,9 @@ export default {
            * frames>0 就等价于「新管线已经出帧」——这才是用户说的「等画面」。 */
           const frameReady = Number(st.frames) > 0;
           if (
-            frameReady &&
-            seekNoteDone(st, this._seekFrames0, this._seekNoteTarget, SEEK_LAND_NEAR_MS, this._seekSawPending)
+            (frameReady &&
+            seekNoteDone(st, this._seekFrames0, this._seekNoteTarget, SEEK_LAND_NEAR_MS, this._seekSawPending)) ||
+            (audioOnlyMode && !st.seekPending && seekNoteDone(st, this._seekFrames0, this._seekNoteTarget, SEEK_LAND_NEAR_MS, this._seekSawPending))
           ) {
             logWarn(
               '[bili] seek 首帧到达 耗时=' + waited + 'ms frames=' + st.frames +
@@ -7773,7 +8337,7 @@ export default {
           /* 直播重连期间画面必然停滞（frames 不再增长），若按下面判定就会挂
            * 「加载中…」，但真实情况是「等几秒就好」—— 语义不同，交给下面的
            * 重连提示统一处理，这里让位。 */
-        } else if (st.state === 'playing' && st.frames === 0 && !st.resyncing) {
+        } else if (!audioOnlyMode && st.state === 'playing' && st.frames === 0 && !st.resyncing) {
           if (this.play.note !== '加载中…') {
             this.play.note = '加载中…';
             logWarn('[bili] 无画面帧（起播/卡死）→ 加载中…');
@@ -7897,7 +8461,7 @@ export default {
         this.tickDm(this._ccAnchor && !this._ccAnchor.frozen
           ? this._ccAnchor.pos + Math.max(0, Date.now() - this._ccAnchor.at)
           : this.play.positionMs);
-        if (!this.ccActive) {
+        if (!this.ccActive && !this.audioCcActive) {
           if (this.cc.posMs !== 0) this.cc.posMs = 0;
           return;
         }
@@ -9290,7 +9854,11 @@ export default {
       this._bgClosed = false;
       this._bgPosMs = 0;
       this._bgWasPaused = false;
+      this._bgAudioHidden = false;
+      this._audioSwitchBusy = false;
+      this._lastScreenOff = false;
       this.ep.switching = false;
+      this.clearSleepTimer();
       this.clearDmNative();
       // 主动离开播放页：停保活（真正该停的地方，不是 onHide）
       this.stopKeepScreen('onBack');
@@ -9371,7 +9939,11 @@ export default {
       this._bgClosed = false;
       this._bgPosMs = 0;
       this._bgWasPaused = false;
+      this._bgAudioHidden = false;
+      this._audioSwitchBusy = false;
+      this._lastScreenOff = false;
       this.ep.switching = false;
+      this.clearSleepTimer();
       this.clearDmNative();
       this.stopKeepScreen('openSpace');
       this._bgPaused = false;
@@ -10248,6 +10820,222 @@ export default {
     autoRotatePortraitText() {
       return autoRotatePortraitLabel(this.videoSettings);
     },
+    async onToggleScreenOffPlay() {
+      const next = !isScreenOffPlay(this.videoSettings);
+      this.videoSettings = Object.assign({}, this.videoSettings, {
+        screenOffPlay: next
+      });
+      await saveVideoSettings(this.videoSettings);
+      logWarn('[bili] screenOffPlay → ' + next);
+      if (!next && this.play && this.play.audioOnly && !this.play.listenMode && !this._audioSwitchBusy) {
+        this.exitScreenOffAudioMode('toggleOff');
+      }
+    },
+    screenOffPlayText() {
+      return screenOffPlayLabel(this.videoSettings);
+    },
+    ensureAudioSubtitles() {
+      if (this.mode !== 'play' || this.isLivePlay) return;
+      if (this.ccHaveGoodCues() || this.cc.loading || this.cc.dead) return;
+      const myGen = this.gen;
+      if (this.cc.tracks && this.cc.tracks.length > 0) {
+        this.loadCcCues(myGen, this.cc.tracks).then(() => {}, () => {});
+        return;
+      }
+      if (this.hasLogin) {
+        this.reloadCc(myGen).then(() => {}, () => {});
+      }
+    },
+    async onToggleListenMode() {
+      if (this.mode !== 'play' || this._audioSwitchBusy) return;
+      const next = !(this.play && this.play.listenMode);
+      this.play.listenMode = next;
+      logWarn('[bili] listenMode → ' + next);
+      if (next) {
+        this.ui.chrome = true;
+        this.clearAutoHide();
+        this.ensureAudioSubtitles();
+        if (this.play.state !== 'ended' && !this.play.audioOnly) {
+          await this.enterScreenOffAudioMode('listenOn', { force: true });
+        } else {
+          this.stopKeepScreen('listenOn');
+        }
+        return;
+      }
+      this.sleepTimer.pickerOpen = false;
+      if (this.play.audioOnly && this.play.state !== 'ended') {
+        await this.exitScreenOffAudioMode('listenOff');
+      } else {
+        this.startKeepScreen();
+      }
+    },
+    onAudioStageTap() {
+      this.onTogglePlay();
+    },
+    sleepPad2(n) {
+      return sleepPad2Val(n);
+    },
+    sleepWheelTextClass(val, sel) {
+      const d = Math.abs(val - sel);
+      if (d === 0) return 'sleep-w-on';
+      if (d === 1) return 'sleep-w-near';
+      return 'sleep-w-far';
+    },
+    sleepWheelTextStyle(val, sel) {
+      const d = Math.abs(val - sel);
+      if (d === 0) return this.themeStyles.accentText;
+      if (d === 1) return this.isPortraitPlay ? this.themeStyles.text : this.themeStyles.playText;
+      return this.isPortraitPlay ? this.themeStyles.textDim : this.themeStyles.playTextDim;
+    },
+    onTapSleepTimerBtn() {
+      if (this.mode !== 'play') return;
+      if (this.sleepTimer.pickerOpen) {
+        this.closeSleepPicker();
+      } else {
+        this.openSleepPicker();
+      }
+    },
+    openSleepPicker() {
+      this.ui.side = false;
+      this.interact.visible = false;
+      this.favOverlay = false;
+      if (this.sleepTimer.active && this.sleepTimer.remainMs > 0) {
+        const totalMin = Math.max(1, Math.ceil(this.sleepTimer.remainMs / 60000));
+        this.sleepTimer.wheelHour = clampSleepHour(Math.floor(totalMin / 60));
+        this.sleepTimer.wheelMin = clampSleepMinute(totalMin % 60);
+      }
+      this.sleepTimer.pickerOpen = true;
+      const syncWheels = () => {
+        if (!this.sleepTimer.pickerOpen) return;
+        this.snapSleepWheel('hour', this.sleepTimer.wheelHour);
+        this.snapSleepWheel('min', this.sleepTimer.wheelMin);
+      };
+      this.$nextTick(() => {
+        syncWheels();
+        const t = setTimeout(syncWheels, 60);
+        this._timers.add(t);
+      });
+    },
+    closeSleepPicker() {
+      this.sleepTimer.pickerOpen = false;
+    },
+    snapSleepWheel(kind, idx) {
+      const isHour = kind === 'hour';
+      const refName = isHour ? 'sleepHourWheel' : 'sleepMinWheel';
+      const el = this.$refs && this.$refs[refName];
+      if (!el || typeof el.scrollTop !== 'function') return;
+      const clamped = isHour ? clampSleepHour(idx) : clampSleepMinute(idx);
+      const y = clamped * SLEEP_WHEEL_ITEM_H;
+      if (isHour) this._sleepHourProgramAt = Date.now();
+      else this._sleepMinProgramAt = Date.now();
+      try {
+        el.scrollTop(y);
+      } catch (e) {}
+    },
+    onSleepHourScroll(e) {
+      if (Date.now() - (this._sleepHourProgramAt || 0) < 180) return;
+      const idx = wheelIndexFromScrollY(this.readScrollY(e), SLEEP_WHEEL_ITEM_H, SLEEP_HOURS.length - 1);
+      if (this.sleepTimer.wheelHour !== idx) this.sleepTimer.wheelHour = idx;
+      if (this._sleepHourSnapT) {
+        clearTimeout(this._sleepHourSnapT);
+        this._timers.delete(this._sleepHourSnapT);
+      }
+      this._sleepHourSnapT = setTimeout(() => {
+        this._sleepHourSnapT = 0;
+        if (this.sleepTimer.pickerOpen) this.snapSleepWheel('hour', this.sleepTimer.wheelHour);
+      }, 160);
+      this._timers.add(this._sleepHourSnapT);
+    },
+    onSleepMinScroll(e) {
+      if (Date.now() - (this._sleepMinProgramAt || 0) < 180) return;
+      const idx = wheelIndexFromScrollY(this.readScrollY(e), SLEEP_WHEEL_ITEM_H, SLEEP_MINUTES.length - 1);
+      if (this.sleepTimer.wheelMin !== idx) this.sleepTimer.wheelMin = idx;
+      if (this._sleepMinSnapT) {
+        clearTimeout(this._sleepMinSnapT);
+        this._timers.delete(this._sleepMinSnapT);
+      }
+      this._sleepMinSnapT = setTimeout(() => {
+        this._sleepMinSnapT = 0;
+        if (this.sleepTimer.pickerOpen) this.snapSleepWheel('min', this.sleepTimer.wheelMin);
+      }, 160);
+      this._timers.add(this._sleepMinSnapT);
+    },
+    onPickSleepHour(h) {
+      this.sleepTimer.wheelHour = clampSleepHour(h);
+      this.snapSleepWheel('hour', this.sleepTimer.wheelHour);
+    },
+    onPickSleepMin(m) {
+      this.sleepTimer.wheelMin = clampSleepMinute(m);
+      this.snapSleepWheel('min', this.sleepTimer.wheelMin);
+    },
+    onConfirmSleepTimer() {
+      const ms = computeSleepDurationMs(this.sleepTimer.wheelHour, this.sleepTimer.wheelMin);
+      if (ms <= 0) {
+        this.onCancelSleepTimer();
+        return;
+      }
+      const now = Date.now();
+      this.sleepTimer.active = true;
+      this.sleepTimer.endAtMs = now + ms;
+      this.sleepTimer.remainMs = ms;
+      this.sleepTimer.pickerOpen = false;
+      this.startSleepTick();
+      logWarn('[bili] sleepTimer started: ' + formatSleepPickLabel(this.sleepTimer.wheelHour, this.sleepTimer.wheelMin));
+    },
+    onCancelSleepTimer() {
+      const wasActive = this.sleepTimer.active;
+      this.clearSleepTimer();
+      this.sleepTimer.pickerOpen = false;
+      if (wasActive) logWarn('[bili] sleepTimer cancelled');
+    },
+    startSleepTick() {
+      if (this._sleepTick) {
+        clearInterval(this._sleepTick);
+        this._intervals.delete(this._sleepTick);
+      }
+      this._sleepTick = setInterval(() => {
+        if (!this.sleepTimer.active) return;
+        const remain = Math.max(0, this.sleepTimer.endAtMs - Date.now());
+        this.sleepTimer.remainMs = remain;
+        if (remain <= 0) {
+          this.onSleepTimerExpired();
+        }
+      }, 500);
+      this._intervals.add(this._sleepTick);
+    },
+    clearSleepTimer() {
+      if (this._sleepTick) {
+        clearInterval(this._sleepTick);
+        this._intervals.delete(this._sleepTick);
+        this._sleepTick = 0;
+      }
+      if (this.sleepTimer) {
+        this.sleepTimer.active = false;
+        this.sleepTimer.endAtMs = 0;
+        this.sleepTimer.remainMs = 0;
+        this.sleepTimer.pickerOpen = false;
+      }
+    },
+    async onSleepTimerExpired() {
+      this.clearSleepTimer();
+      logWarn('[bili] sleepTimer expired → pause playback');
+      if (this.mode !== 'play') return;
+      if (this.play.state !== 'playing') {
+        this.play.note = '定时结束，已暂停';
+        return;
+      }
+      const myGen = this.gen;
+      try {
+        const r = await togglePlay(this.makeCtx(myGen), true);
+        if (this.gen !== myGen) return;
+        this.play.state = (r && r.state === 'paused') ? 'paused' : 'paused';
+        this.play.note = '定时结束，已暂停';
+        this.syncCurrentPlaybackHistory();
+        this.syncChromeForState();
+      } catch (e) {
+        logWarn('[bili] sleepTimer pause fail: ' + ((e && e.message) || e));
+      }
+    },
     openPtComments(tab) {
       this.ptTab = tab || 'reply';
       this.ptCommentOpen = true;
@@ -10291,7 +11079,8 @@ export default {
         this.play.session = nextSession;
         const r = await reopenSession(this.makeCtx(myGen), this.play.session, posMs, rect, {
           transpose: transpose,
-          swScale: swScale
+          swScale: swScale,
+          audioOnly: !!(this.play && this.play.listenMode)
         });
         if (this.gen !== myGen) return;
         if (!r || !r.ok) {
@@ -10983,6 +11772,14 @@ export default {
       this._bgClosed = false;
       this._bgPosMs = 0;
       this._bgWasPaused = false;
+      this._bgAudioHidden = false;
+      this._audioSwitchBusy = false;
+      this._lastScreenOff = false;
+      if (this.play) {
+        this.play.audioOnly = false;
+        this.play.listenMode = false;
+      }
+      this.clearSleepTimer();
       this._timers.forEach((t) => clearTimeout(t));
       this._timers.clear();
       this.resetExtras(); // 顺手停掉自动连播定时器、清空互动历史与字幕时轴
@@ -11016,6 +11813,7 @@ export default {
      * 调暗阈值（真机 /etc/input-event-daemon.conf 的 [Idle]）。KEEP_INTERVAL_MS=20000。 */
     startKeepScreen() {
       if (this._noKeep) return; // 诊断模式（noKeep）下不保活，保持息屏前提
+      if (this.play && this.play.audioOnly) return;
       if (this._keepOn) return;
       this._keepOn = keepScreenOn();
       if (this._keepOn) {
@@ -11037,6 +11835,17 @@ export default {
       if (wasOn) logWarn('[bili] 屏幕保活停止（' + where + '）ticks=' + ticks);
     },
     onShow() {
+      if (this.mode === 'play' && this._bgAudioHidden) {
+        this._bgAudioHidden = false;
+        if (this.play.listenMode) {
+          return;
+        }
+        this.startKeepScreen();
+        if (this.play.audioOnly) {
+          this.exitScreenOffAudioMode('onShow');
+        }
+        return;
+      }
       /* 【第二十三轮】回前台第一件事：把 onHide 关掉的会话重开。
        * 必须在恢复播放之前 —— 后台期间会话是关掉的，先 resume 没有对象。
        * 重开成功后再走"恢复播放"分支（此时已在播，_bgPaused 已被清掉）。 */
@@ -11076,6 +11885,15 @@ export default {
       //（否则 gen++ 会让输入确认结果被丢弃：表现为"返回后显示已停止且无内容"）
       if (this.imBusy) {
         logWarn('[bili] onHide during IM session → skip');
+        return;
+      }
+      if (this.mode === 'play' && this.shouldKeepAudioInBg &&
+          (this.play.state === 'playing' || this.play.state === 'loading' || this.play.audioOnly || this.play.listenMode)) {
+        this.stopKeepScreen('onHide');
+        this._bgAudioHidden = true;
+        if (!this.play.audioOnly && !this._audioSwitchBusy && this.play.session && this.play.session.openArgs) {
+          this.enterScreenOffAudioMode('onHide');
+        }
         return;
       }
       /* 【第二十三轮】退后台 = 关闭会话：既满足「下拉状态栏时视频不要浮在

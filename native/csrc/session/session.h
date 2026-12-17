@@ -130,6 +130,7 @@ typedef struct {
     int cropY;
     int logicalW;
     int logicalH;
+    int video; /* 1 = 正常视频+音频（默认）；0 = 仅音频息屏模式 */
 } pb2_open_req_t;
 
 void pb2_open_req_free(pb2_open_req_t *req);

@@ -124,8 +124,13 @@ export const X7_DEFAULTS = {
   barOverlay: true
 };
 
+/*
+ * P5（Almond / RK3566 + Weston）：WLNativeWindow 在 960x480 面板上以 setSize(960,266)
+ * + setPosition(0,107) 创建居中父 wl_surface，waylandsink 子表面相对父表面定位，
+ * 因此 panelXOffset 必须为 0（同 X7P_DEFAULTS），否则 wl_rect.y 会再叠一次 +107 向下截断。
+ */
 export const P5_DEFAULTS = {
-  width: 960, height: 266, planeId: -1, swScale: 0,
+  width: 960, height: 266, planeId: -1, swScale: 0, panelXOffset: 0,
   barOverlay: true
 };
 

@@ -710,7 +710,9 @@ export async function openVideo(ctx, item) {
      */
     isLive: rs.live === true
   };
-  const openRes = await ctx.player.openSession(Object.assign({ startMs: startMs }, openArgs));
+  const openInit = Object.assign({ startMs: startMs }, openArgs);
+  if (item && item.audioOnly === true) openInit.video = false;
+  const openRes = await ctx.player.openSession(openInit);
   if (!openRes || openRes.ok !== true) {
     return {
       ok: false,
@@ -805,6 +807,10 @@ export async function reopenSession(ctx, session, startMs, rect, extraArgs) {
     rect: rect || session.openArgs.rect,
     startMs: Math.max(0, Math.floor(Number(startMs) || 0))
   });
+  if (extraArgs && extraArgs.audioOnly === true) {
+    args.video = false;
+    delete args.audioOnly;
+  }
   let res;
   try {
     /* 必须先关：native 的 open 在 has_session 时直接返回 PLAYER_ALREADY_RUNNING

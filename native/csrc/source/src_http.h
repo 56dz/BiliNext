@@ -100,6 +100,8 @@ typedef struct {
  */
 int pb2_src_open(pb2_src_t *s, const char *input, const char *input2, const char *ua,
                  const char *ref, long long baseMs, long long durationMs);
+int pb2_src_open_ex(pb2_src_t *s, const char *input, const char *input2, const char *ua,
+                    const char *ref, long long baseMs, long long durationMs, int audio_only);
 
 /*
  * 关闭媒体源：并行 SIGTERM 两个 ffmpeg（reap_pair，宽限 PB2_REAP_GRACE_MS 后

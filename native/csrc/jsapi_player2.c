@@ -333,6 +333,7 @@ static JSValue js_open(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
     req->logicalH = (argc >= 24) ? (int)arg_int(ctx, argc, argv, 23, 0) : 0;
     if (req->logicalW < 0 || req->logicalW > 4096) req->logicalW = 0;
     if (req->logicalH < 0 || req->logicalH > 4096) req->logicalH = 0;
+    req->video = (argc >= 25) ? (arg_int(ctx, argc, argv, 24, 1) ? 1 : 0) : 1;
 
     JS_FreeCString(ctx, input);
     if (audio_dev) JS_FreeCString(ctx, audio_dev);
