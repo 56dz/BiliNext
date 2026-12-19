@@ -11604,6 +11604,7 @@ export default {
      * altSourceId 给了且首源失败时，换另一个平台再试一次：
      * 「我的」页手动检测只有 2 个按钮，用户没法自己换源，必须有兜底。 */
     async onUpdInstall(altSourceId) {
+      if (this.upd.stage === 'downloading' || this.upd.stage === 'installing') return;
       const r = this.upd.release;
       if (!r || !r.assetUrl) {
         this.upd = Object.assign({}, this.upd, { tip: '该版本没有可用安装包，请到发布页手动下载' });
@@ -11655,7 +11656,14 @@ export default {
         tip: progressText(0, rel.assetSize)
       });
       logWarn('[bili] upd download via ' + label + ' 直连: ' + url);
-      const d = await downloadFileToDisk(url);
+      let lastPct = -1;
+      const d = await downloadFileToDisk(url, (pct) => {
+        if (pct === lastPct || this.upd.stage !== 'downloading') return;
+        lastPct = pct;
+        this.upd = Object.assign({}, this.upd, {
+          tip: pct + '%'
+        });
+      });
       if (!d.ok) {
         logWarn('[bili] upd download fail via ' + label + ': ' + (d.message || ''));
         this.upd = Object.assign({}, this.upd, {

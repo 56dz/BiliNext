@@ -23,7 +23,7 @@ import { httpGet } from './net.js';
 import { logWarn } from './storage.js';
 import { getPlayerModule } from './player.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 
 /** 主源：GitCode（国内可直连，GitHub 在部分网络下完全打不开） */
 export const GITCODE_REPO = 'dz56dz/BiliNext';
@@ -480,12 +480,117 @@ function downloadToDir(api, url, dir) {
   });
 }
 
-export async function downloadFileToDisk(url) {
+async function loadHttpJsonModule() {
+  try {
+    const m = await import('httpjson');
+    const mod = m && (typeof m.startDownload === 'function' ? m : m.default);
+    return mod && typeof mod.startDownload === 'function' ? mod : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * 优先走 native libcurl 异步单文件下载（httpjson.startDownload）。
+ *
+ * 为什么不首选 $falcon.jsapi.http.downloadFile（X7 Pro issue #16 实证）：
+ *   1) jsapi.http（YHttpManager）在 X7 Pro 上会彻底卡死，导致下载无响应且整个 App
+ *      后续所有 httpGet 全部 NET_TIMEOUT；
+ *   2) native startDownload 在独立 pthread 中运行 libcurl，带真实进度与 302 跳转支持，
+ *      不会污染宿主 HTTP 队列；
+ *   3) 落盘到 <cacheDir>/BiliNext-update.amr，符合 httpjson.c 的安全路径白名单。
+ */
+export async function downloadViaNative(url, onProgress, deps) {
+  const mod = (deps && deps.mod) || await loadHttpJsonModule();
+  if (!mod || typeof mod.startDownload !== 'function' || typeof mod.downloadProgress !== 'function') {
+    return { ok: false, skipped: true, message: 'native startDownload 不可用' };
+  }
+  const cacheRoot = (typeof mod.cacheDir === 'function' && mod.cacheDir()) || '/userdata/BiliNextCache';
+  const savePath = cacheRoot.replace(/\/+$/, '') + '/' + SAVE_NAME;
+  const headerText = 'User-Agent: BiliNext-Updater/' + APP_VERSION;
+  const timeoutMs = (deps && deps.timeoutMs) || 120000;
+  const pollMs = (deps && deps.pollMs) || 400;
+
+  let id = 0;
+  try {
+    if (typeof mod.deleteFile === 'function') {
+      try { mod.deleteFile(savePath); } catch (e0) { /* ignore */ }
+    }
+    id = mod.startDownload(url, '', headerText, savePath, timeoutMs);
+  } catch (e) {
+    return { ok: false, message: 'native 启动下载失败: ' + ((e && e.message) || String(e)) };
+  }
+  if (!id) {
+    return { ok: false, message: 'native startDownload 返回无效任务 id' };
+  }
+
+  const t0 = Date.now();
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      let raw = null;
+      try {
+        raw = mod.downloadProgress(id);
+      } catch (e) {
+        clearInterval(timer);
+        resolve({ ok: false, message: '读取下载进度失败: ' + ((e && e.message) || String(e)) });
+        return;
+      }
+      if (!raw) {
+        if (Date.now() - t0 > timeoutMs + 3000) {
+          clearInterval(timer);
+          if (typeof mod.cancelDownload === 'function') {
+            try { mod.cancelDownload(id); } catch (e1) { /* ignore */ }
+          }
+          resolve({ ok: false, message: '下载超时' });
+        }
+        return;
+      }
+      const st = typeof raw === 'string' ? (() => {
+        try { return JSON.parse(raw); } catch (e2) { return null; }
+      })() : raw;
+      if (!st || typeof st !== 'object') return;
+      const state = typeof st.state === 'string' ? st.state : '';
+      const pct = Number(st.progress);
+      if (typeof onProgress === 'function' && isFinite(pct)) {
+        try { onProgress(Math.max(0, Math.min(100, Math.round(pct)))); } catch (e3) { /* ignore */ }
+      }
+      if (state === 'done') {
+        clearInterval(timer);
+        resolve({ ok: true, filePath: savePath, via: 'native' });
+        return;
+      }
+      if (state === 'error') {
+        clearInterval(timer);
+        resolve({ ok: false, message: st.error ? String(st.error) : '下载失败' });
+        return;
+      }
+      if (state === 'cancelled') {
+        clearInterval(timer);
+        resolve({ ok: false, message: '下载已取消' });
+        return;
+      }
+      if (Date.now() - t0 > timeoutMs + 3000) {
+        clearInterval(timer);
+        if (typeof mod.cancelDownload === 'function') {
+          try { mod.cancelDownload(id); } catch (e4) { /* ignore */ }
+        }
+        resolve({ ok: false, message: '下载超时' });
+      }
+    }, pollMs);
+  });
+}
+
+export async function downloadFileToDisk(url, onProgress) {
+  const nativeRes = await downloadViaNative(url, onProgress);
+  if (nativeRes && nativeRes.ok) return nativeRes;
+  if (nativeRes && !nativeRes.skipped) {
+    logWarn('[bili] upd native download fail -> fallback jsapi: ' + (nativeRes.message || '-'));
+  }
   const api = httpJsapi();
   if (!api || typeof api.downloadFile !== 'function') {
-    return { ok: false, message: 'downloadFile 不可用' };
+    return (nativeRes && !nativeRes.skipped) ? nativeRes : { ok: false, message: 'downloadFile 不可用' };
   }
-  let lastRes = { ok: false, message: '下载失败' };
+  let lastRes = (nativeRes && !nativeRes.skipped) ? nativeRes : { ok: false, message: '下载失败' };
   for (let i = 0; i < SAVE_DIRS.length; i++) {
     const r = await downloadToDir(api, url, SAVE_DIRS[i]);
     if (r && r.ok) return r;

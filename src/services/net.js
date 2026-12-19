@@ -90,8 +90,18 @@ export function toRuntimeHeader(headers) {
 }
 
 // GET 文本；返回 { statusCode, body(string), errorMessage }
-// opts: { headers?: Object, timeout?: number }
-export function httpGet(url, opts) {
+// opts: { headers?: Object, timeout?: number, noNativeFallback?: boolean }
+// 熔断兜底（X7 Pro issue #16 实证）：$falcon.jsapi.http（YHttpManager）卡死时所有
+// httpGet 会持续 NET_TIMEOUT，而同期 native libjsapi_httpjson.so（libcurl）仍正常。
+// 因此在 jsapi 超时/不可用时自动切到 native GET，并在 60s 内优先走 native 避免每个请求都白等 15s。
+let _jsapiHungUntil = 0;
+const JSAPI_HUNG_FALLBACK_MS = 60000;
+
+export function resetHttpFallback() {
+  _jsapiHungUntil = 0;
+}
+
+function httpGetJsapi(url, opts) {
   return new Promise((resolve, reject) => {
     const api = httpApi();
     if (!api) {
@@ -129,6 +139,36 @@ export function httpGet(url, opts) {
     }
     guard = setTimeout(() => done(true, new Error('NET_TIMEOUT: 请求超时(' + limit + 'ms)')), limit + 500);
   });
+}
+
+function isJsapiHangError(e) {
+  const msg = (e && e.message) ? String(e.message) : String(e || '');
+  return msg.indexOf('NET_TIMEOUT') >= 0 || msg.indexOf('NET_UNAVAILABLE') >= 0;
+}
+
+export async function httpGet(url, opts) {
+  const o = opts || {};
+  const allowFallback = !o.noNativeFallback;
+  if (allowFallback && _jsapiHungUntil > Date.now()) {
+    try {
+      return await httpGetTextNative(url, o);
+    } catch (e) {
+      // native 也失败则回退到 jsapi 再试一次，保留真实错误信息
+    }
+  }
+  try {
+    return await httpGetJsapi(url, o);
+  } catch (e) {
+    if (!allowFallback || !isJsapiHangError(e)) throw e;
+    try {
+      const res = await httpGetTextNative(url, o);
+      _jsapiHungUntil = Date.now() + JSAPI_HUNG_FALLBACK_MS;
+      logWarn('[bili] httpGet jsapi hung -> fallback native ok');
+      return res;
+    } catch (ne) {
+      throw e;
+    }
+  }
 }
 
 // ---- 原生 form POST（native httpjson）----

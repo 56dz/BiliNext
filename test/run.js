@@ -8849,6 +8849,62 @@ async function main() {
       '互动选项须按 L.rightInner 自适应右栏宽度');
   });
 
+  test('issue #16: updater native 单文件下载契约（字符串 state/进度/清理）与 net.js 超时熔断兜底', async () => {
+    const updMod = await import('../src/services/updater.js');
+    const netMod = await import('../src/services/net.js');
+    assert.strictEqual(typeof netMod.resetHttpFallback, 'function', 'net.js 须导出 resetHttpFallback');
+
+    const deleted = [];
+    const seenPct = [];
+    let pollIdx = 0;
+    const states = [
+      JSON.stringify({ id: 7, state: 'downloading', progress: 18, downloaded: 180, total: 1000, size: 0, error: null }),
+      JSON.stringify({ id: 7, state: 'downloading', progress: 73, downloaded: 730, total: 1000, size: 0, error: null }),
+      JSON.stringify({ id: 7, state: 'done', progress: 100, downloaded: 1000, total: 1000, size: 1000, error: null })
+    ];
+    let startedArgs = null;
+    const fakeMod = {
+      cacheDir: () => '/userdisk/BiliNextCache',
+      deleteFile: (p) => { deleted.push(p); return { ok: true }; },
+      startDownload: (vurl, aurl, hdr, savePath, timeoutMs) => {
+        startedArgs = { vurl, aurl, hdr, savePath, timeoutMs };
+        return 7;
+      },
+      downloadProgress: () => states[Math.min(pollIdx++, states.length - 1)],
+      cancelDownload: () => ({ ok: true })
+    };
+    const rOk = await updMod.downloadViaNative(
+      'https://gitcode.com/dz56dz/BiliNext/releases/download/v1.2.0/BiliNext.amr',
+      (p) => seenPct.push(p),
+      { mod: fakeMod, pollMs: 5, timeoutMs: 2000 }
+    );
+    assert.deepStrictEqual(rOk, { ok: true, filePath: '/userdisk/BiliNextCache/BiliNext-update.amr', via: 'native' });
+    assert.strictEqual(startedArgs.aurl, '', '更新包下载须走单文件模式（audioUrl 为空）');
+    assert.deepStrictEqual(deleted, ['/userdisk/BiliNextCache/BiliNext-update.amr'], '下载前应清理旧安装包');
+    assert.deepStrictEqual(seenPct, [18, 73, 100], '须正确回调下载百分比');
+
+    const failMod = Object.assign({}, fakeMod, {
+      downloadProgress: () => JSON.stringify({ id: 7, state: 'error', progress: 5, error: 'curl#28 timeout' })
+    });
+    const rErr = await updMod.downloadViaNative('https://example.com/a.amr', null, { mod: failMod, pollMs: 5, timeoutMs: 2000 });
+    assert.strictEqual(rErr.ok, false);
+    assert.strictEqual(rErr.message, 'curl#28 timeout');
+
+    const cancelMod = Object.assign({}, fakeMod, {
+      downloadProgress: () => JSON.stringify({ id: 7, state: 'cancelled', progress: 0, error: null })
+    });
+    const rCancel = await updMod.downloadViaNative('https://example.com/a.amr', null, { mod: cancelMod, pollMs: 5, timeoutMs: 2000 });
+    assert.strictEqual(rCancel.ok, false);
+    assert.strictEqual(rCancel.message, '下载已取消');
+
+    const netSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'services', 'net.js'), 'utf8');
+    assert.ok(netSrc.includes('httpGetTextNative(url, o)') && netSrc.includes('JSAPI_HUNG_FALLBACK_MS'),
+      'net.js httpGet 须在 jsapi 超时/不可用时自动回退 native GET 并带熔断窗口');
+    const vueSrc = fsx.readFileSync(pathx.join(__dirname, '..', 'src', 'pages', 'index', 'index.vue'), 'utf8');
+    assert.ok(vueSrc.includes("if (this.upd.stage === 'downloading' || this.upd.stage === 'installing') return;"),
+      'onUpdInstall 须防止下载/安装中重复点击');
+  });
+
 }
 
 main().then(
